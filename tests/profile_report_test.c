@@ -15,6 +15,11 @@
 
 #include "fake/fake.h"
 
+#if CONFIG_M0110_LOW_BATTERY_CUTOFF
+static bool keys_paused;
+bool low_battery_keys_paused(void) { return keys_paused; }
+#endif
+
 #include "../config/src/profile_report.c"
 
 static int failures;
@@ -327,12 +332,39 @@ static void test_read(void) {
     struct bt_conn *stranger = add_conn(99, BT_CONN_ROLE_PERIPHERAL);
     uint8_t buf[8];
 
-    CHECK(STATE_ATTR->read(mac, STATE_ATTR, buf, sizeof(buf), 0) == 3);
-    CHECK(buf[0] == 1 && buf[1] == 0 && buf[2] == 0);
+    CHECK(STATE_ATTR->read(mac, STATE_ATTR, buf, sizeof(buf), 0) == PROFILE_STATE_LEN);
+    CHECK(buf[0] == 1 && buf[1] == 0 && buf[2] == 0 && buf[3] == 0);
 
-    CHECK(STATE_ATTR->read(stranger, STATE_ATTR, buf, sizeof(buf), 0) == 3);
+    CHECK(STATE_ATTR->read(stranger, STATE_ATTR, buf, sizeof(buf), 0) == PROFILE_STATE_LEN);
     CHECK(buf[0] == 1 && buf[1] == PROFILE_OWN_UNKNOWN);
 }
+
+#if CONFIG_M0110_LOW_BATTERY_CUTOFF
+/* Pausing the keys reaches every computer, and reads show it too. */
+static void test_keys_paused(void) {
+    reset();
+    keys_paused = false;
+    bonded[0] = 10;
+    bonded[1] = 11;
+    struct bt_conn *mac = add_conn(10, BT_CONN_ROLE_PERIPHERAL);
+    struct bt_conn *win = add_conn(11, BT_CONN_ROLE_PERIPHERAL);
+    uint8_t buf[8];
+
+    keys_paused = true;
+    profile_report_refresh();
+    run_until(0);
+    CHECK(mac->notified == 1 && (mac->last[3] & PROFILE_FLAG_KEYS_PAUSED));
+    CHECK(win->notified == 1 && (win->last[3] & PROFILE_FLAG_KEYS_PAUSED));
+    CHECK(STATE_ATTR->read(mac, STATE_ATTR, buf, sizeof(buf), 0) == PROFILE_STATE_LEN);
+    CHECK(buf[3] == PROFILE_FLAG_KEYS_PAUSED);
+
+    keys_paused = false;
+    profile_report_refresh();
+    run_until(0);
+    CHECK(mac->notified == 2 && mac->last[3] == 0);
+    CHECK(win->notified == 2 && win->last[3] == 0);
+}
+#endif
 
 /* A switch reaches every subscribed computer, each with its own profile, and
  * nothing goes out until the work queue runs. */
@@ -1022,6 +1054,9 @@ static void test_clean(void) {
 int main(void) {
     test_layout();
     test_read();
+#if CONFIG_M0110_LOW_BATTERY_CUTOFF
+    test_keys_paused();
+#endif
     test_switch();
     test_backpressure();
     test_retry_limit();

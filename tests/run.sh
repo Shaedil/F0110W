@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# Host-side tests for the M0110 wire decoder, the battery estimator, the
-# clipboard module and the profile report and names. No Zephyr workspace needed.
+# Host-side tests for the M0110 wire decoder, the battery estimator, the low
+# battery cutoff rule, the clipboard module and the profile report and names.
+# No Zephyr workspace needed.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +23,12 @@ trap 'rm -rf "$out"' EXIT
     "$here/battery_estimator_test.c" \
     "$root/config/drivers/sensor/battery_estimator.c"
 "$out/battery_estimator_test"
+
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -o "$out/low_battery_test" \
+    "$here/low_battery_test.c" \
+    "$root/config/src/low_battery.c"
+"$out/low_battery_test"
 
 pure=("$root/config/clipboard/clip_proto.c" "$root/config/clipboard/clip_text.c")
 
@@ -54,3 +61,11 @@ pure=("$root/config/clipboard/clip_proto.c" "$root/config/clipboard/clip_text.c"
     -o "$out/profile_report_test" \
     "$here/profile_report_test.c" "$root/config/src/profile_names.c"
 "$out/profile_report_test"
+
+# The same with the low battery cutoff built in.
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 \
+    -DCONFIG_M0110_LOW_BATTERY_CUTOFF=1 \
+    -I "$here/fake" \
+    -o "$out/profile_report_cutoff_test" \
+    "$here/profile_report_test.c" "$root/config/src/profile_names.c"
+"$out/profile_report_cutoff_test"

@@ -144,6 +144,10 @@ static int vddh_ocv_channel_get(const struct device *dev, enum sensor_channel ch
                                 struct sensor_value *val) {
     const struct vddh_ocv_data *data = dev->data;
 
+    if (!data->est.primed) {
+        return -ENODATA;
+    }
+
     switch (chan) {
     case SENSOR_CHAN_GAUGE_VOLTAGE:
         val->val1 = data->est.cell_uv / 1000000;

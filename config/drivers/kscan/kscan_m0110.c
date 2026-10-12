@@ -29,6 +29,7 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/irq.h>
 
+#include "kscan_m0110.h"
 #include "m0110_decode.h"
 
 #if IS_ENABLED(CONFIG_ZMK_USB)
@@ -115,6 +116,7 @@ static inline bool frame_ok(uint8_t wire)
 #define DATA_HOLD_US        100   /* Hold time after last bit before releasing */
 #define REQUEST_WAIT_MS     250   /* Max wait for keyboard to acknowledge command */
 #define INIT_DELAY_MS       1000  /* Keyboard boot time after power-on */
+#define PAUSE_POLL_MS       200   /* How often a paused thread checks for resume */
 #define POWER_CYCLE_OFF_MS  500   /* Rail-off time for a recovery power-cycle */
 
 /*
@@ -182,6 +184,8 @@ struct kscan_m0110_data {
     bool enabled;                    /* Scanning active (set by enable/disable API) */
     bool caps_lock_down;             /* Physical locking switch state for dedup */
     bool power_save;                 /* True when 5V boost is off, keyboard unpowered */
+    atomic_t pause_request;          /* Set by kscan_m0110_set_paused() */
+    bool paused;                     /* Rail held off for a low battery */
     int64_t last_key_time;           /* Uptime (ms) of last key event, for idle timeout */
     int64_t last_reply_time;         /* Uptime (ms) of last valid reply, for recovery */
     int64_t caps_last_ms;            /* Uptime (ms) of last accepted caps toggle (debounce) */
@@ -812,21 +816,12 @@ static void report_key_event(const struct device *dev,
 }
 
 /*
- * Power-cycle the keyboard, which has the same effect as unplugging the
- * battery.
- *
- * A browned-out or wedged M0110 stops answering every command and recovers
- * only from a fresh power-on.  Both lines are held low while the rail is off
- * so the pull-ups cannot keep its MCU half-powered through its I/O pins, then
- * released before power returns so it boots with the bus idle.
+ * Both lines are held low while the rail is off so the pull-ups cannot keep
+ * the M0110's MCU half-powered through its I/O pins.
  */
-static void m0110_power_cycle(const struct device *dev)
+static void rail_off(const struct device *dev)
 {
     struct kscan_m0110_data *data = dev->data;
-    const struct kscan_m0110_config *config = dev->config;
-
-    LOG_WRN("M0110 gave no reply for %u ms: power-cycling it",
-            config->recover_timeout_ms);
 
     release_all_keys(dev);
     m0110_decoder_reset(&data->decoder);
@@ -836,14 +831,65 @@ static void m0110_power_cycle(const struct device *dev)
     boost_set(dev, false);
     line_assert(dev, M0110_LINE_CLOCK);
     line_assert(dev, M0110_LINE_DATA);
-    k_msleep(POWER_CYCLE_OFF_MS);
+}
+
+/* The bus is released first so the keyboard boots with it idle. */
+static void rail_on(const struct device *dev)
+{
+    struct kscan_m0110_data *data = dev->data;
 
     bus_idle(dev);
     boost_set(dev, true);
     k_msleep(INIT_DELAY_MS); /* wait for M0110 MCU to boot */
 
     k_sem_reset(&data->data_ready);
-    data->last_reply_time = k_uptime_get();
+    data->last_key_time = k_uptime_get();
+    data->last_reply_time = data->last_key_time;
+}
+
+/*
+ * Power-cycle the keyboard, which has the same effect as unplugging the
+ * battery.  A browned-out or wedged M0110 stops answering every command and
+ * recovers only from a fresh power-on.
+ */
+static void m0110_power_cycle(const struct device *dev)
+{
+    const struct kscan_m0110_config *config = dev->config;
+
+    LOG_WRN("M0110 gave no reply for %u ms: power-cycling it",
+            config->recover_timeout_ms);
+
+    rail_off(dev);
+    k_msleep(POWER_CYCLE_OFF_MS);
+    rail_on(dev);
+}
+
+void kscan_m0110_set_paused(const struct device *dev, bool paused)
+{
+    struct kscan_m0110_data *data = dev->data;
+
+    atomic_set(&data->pause_request, paused ? 1 : 0);
+}
+
+/* Returns true while the rail is held off and the thread should do nothing. */
+static bool m0110_check_pause(const struct device *dev)
+{
+    struct kscan_m0110_data *data = dev->data;
+    const struct kscan_m0110_config *config = dev->config;
+    bool want = atomic_get(&data->pause_request) != 0 && config->en_gpio.port != NULL;
+
+    if (want && !data->paused) {
+        LOG_WRN("Battery low: M0110 off until USB power returns");
+        rail_off(dev);
+        data->power_save = false;
+        data->paused = true;
+    } else if (!want && data->paused) {
+        LOG_INF("Turning the M0110 back on");
+        rail_on(dev);
+        data->paused = false;
+    }
+
+    return data->paused;
 }
 
 /* GPIO ISR: clock falling edge means the keyboard is starting a response */
@@ -886,6 +932,11 @@ static void m0110_thread_fn(void *p1, void *p2, void *p3)
     while (1) {
         if (!data->enabled || !data->callback) {
             k_msleep(100);
+            continue;
+        }
+
+        if (m0110_check_pause(dev)) {
+            k_msleep(PAUSE_POLL_MS);
             continue;
         }
 
@@ -1000,7 +1051,7 @@ static int kscan_m0110_enable_callback(const struct device *dev)
     data->power_save = false;
     data->last_key_time = k_uptime_get();
     data->last_reply_time = data->last_key_time;
-    boost_set(dev, true);
+    boost_set(dev, !data->paused);
 
     return 0;
 }
@@ -1036,6 +1087,8 @@ static int kscan_m0110_init(const struct device *dev)
     data->enabled = false;
     data->caps_lock_down = false;
     data->power_save = false;
+    atomic_set(&data->pause_request, 0);
+    data->paused = false;
     data->last_key_time = 0;
     data->last_reply_time = 0;
     data->caps_last_ms = 0;

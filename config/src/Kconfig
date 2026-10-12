@@ -39,3 +39,26 @@ config ZMK_PROFILE_REPORT
 	  names the helpers give the profiles, so every computer shows the
 	  same ones, and names a profile no helper has named after its
 	  device's own Bluetooth name.
+
+config M0110_LOW_BATTERY_CUTOFF
+	bool "Turn the M0110 off when the battery is nearly empty"
+	default y
+	depends on KSCAN_M0110 && ZMK_USB && ZMK_BATTERY_REPORTING
+	help
+	  Turns off the keyboard's 5V boost once the battery reads at or below
+	  M0110_LOW_BATTERY_CUTOFF_PERCENT on M0110_LOW_BATTERY_CUTOFF_SAMPLES
+	  checks in a row, one battery report interval apart, while off USB.
+	  USB power turns it back on.  The nice!nano stays connected and keeps
+	  reporting the battery level.
+
+config M0110_LOW_BATTERY_CUTOFF_PERCENT
+	int "Battery level at which the M0110 is turned off"
+	default 5
+	range 1 50
+	depends on M0110_LOW_BATTERY_CUTOFF
+
+config M0110_LOW_BATTERY_CUTOFF_SAMPLES
+	int "Checks in a row at or below that level before turning it off"
+	default 3
+	range 1 30
+	depends on M0110_LOW_BATTERY_CUTOFF

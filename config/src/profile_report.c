@@ -16,6 +16,8 @@
  *   own:u8     the profile that is the computer reading it, or 0xFF if that
  *              computer is not bonded to one
  *   names:u8   goes up by one whenever a profile's name changes
+ *   flags:u8   bit 0: keys paused, the M0110 is off for a low battery until
+ *              USB power returns
  *
  * `own` differs per computer, so a change is notified to each connection
  * separately rather than broadcast. It is sent whenever ZMK raises
@@ -61,6 +63,10 @@
 #include <zmk/events/ble_active_profile_changed.h>
 
 #include "profile_names.h"
+#include "profile_report.h"
+#if IS_ENABLED(CONFIG_M0110_LOW_BATTERY_CUTOFF)
+#include "low_battery.h"
+#endif
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -69,8 +75,9 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define PROFILE_STATE_UUID BT_UUID_DECLARE_128(PROFILE_UUID(0x05b3a8ec))
 #define PROFILE_NAMES_UUID BT_UUID_DECLARE_128(PROFILE_UUID(0x05b3a8ed))
 
-#define PROFILE_STATE_LEN 3
+#define PROFILE_STATE_LEN 4
 #define PROFILE_OWN_UNKNOWN 0xFF
+#define PROFILE_FLAG_KEYS_PAUSED BIT(0)
 
 #define NAMES_OP_SET 0x01
 #define NAMES_OP_AUTO 0x02
@@ -165,6 +172,12 @@ static void encode_state(struct bt_conn *conn, uint8_t out[PROFILE_STATE_LEN]) {
     out[0] = (uint8_t)zmk_ble_active_profile_index();
     out[1] = own < 0 ? PROFILE_OWN_UNKNOWN : (uint8_t)own;
     out[2] = names_generation;
+    out[3] = 0;
+#if IS_ENABLED(CONFIG_M0110_LOW_BATTERY_CUTOFF)
+    if (low_battery_keys_paused()) {
+        out[3] |= PROFILE_FLAG_KEYS_PAUSED;
+    }
+#endif
 }
 
 static ssize_t state_read(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
@@ -430,6 +443,8 @@ static void broadcast_soon(void) {
     retries_left = RETRY_LIMIT;
     k_work_reschedule(&broadcast_work, K_NO_WAIT);
 }
+
+void profile_report_refresh(void) { broadcast_soon(); }
 
 static void broadcast(struct k_work *work) {
     ARG_UNUSED(work);
