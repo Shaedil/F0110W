@@ -14,10 +14,13 @@ enum HUDKind: String, CaseIterable {
     case movedAway
     /// The keyboard switched back to this computer.
     case movedBack
+    /// The keyboard turned the M0110 off on a nearly empty battery until a cable is plugged in.
+    case keysPaused
+    case keysResumed
 
     var showsRing: Bool {
         switch self {
-        case .arrived, .connected, .lowBattery, .movedBack: true
+        case .arrived, .connected, .lowBattery, .movedBack, .keysPaused, .keysResumed: true
         case .disconnected, .died, .movedAway: false
         }
     }
@@ -31,6 +34,8 @@ enum HUDKind: String, CaseIterable {
         case .died:                "Battery Empty"
         case .movedAway:           "Moved to \(detail ?? "another device")"
         case .movedBack:           "Moved back"
+        case .keysPaused:          "Keys Paused: Plug In"
+        case .keysResumed:         "Keys Back On"
         }
     }
 }

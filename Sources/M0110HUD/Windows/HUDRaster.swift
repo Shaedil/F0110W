@@ -374,6 +374,8 @@ extension HUDArt {
             HUDContent(kind: .died, name: "M0110", battery: 0, detail: nil, lowThreshold: 20),
             HUDContent(kind: .movedAway, name: "M0110", battery: 64, detail: "MacBook", lowThreshold: 20),
             HUDContent(kind: .movedBack, name: "M0110", battery: 64, detail: nil, lowThreshold: 20),
+            HUDContent(kind: .keysPaused, name: "M0110", battery: 4, detail: nil, lowThreshold: 20),
+            HUDContent(kind: .keysResumed, name: "M0110", battery: 5, detail: nil, lowThreshold: 20),
         ]
         let metrics = WinHUDMetrics(scale: scale)
         let themes = [false, true].map { dark in

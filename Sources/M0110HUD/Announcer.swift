@@ -35,6 +35,8 @@ final class Announcer {
     private(set) var activeProfile: Int?
     private(set) var ownProfile: Int?
     private(set) var lastMove: ProfileMove?
+    /// Nil until this link's first profile report.
+    private(set) var paused: Bool?
 
     /// A connect this long after the last disconnect also counts as the first of the day.
     static let arrivalGap: TimeInterval = 4 * 3600
@@ -65,6 +67,7 @@ final class Announcer {
     func disconnect(now: Date = Date()) -> Announcement? {
         memory.lastDisconnectAt = now
         activeProfile = nil
+        paused = nil
         if let level = memory.lastBattery, level <= Self.diedLevel {
             // Shown even when disconnect HUDs are off, unless a 0% report already showed it.
             guard !memory.diedAnnounced else { return nil }
@@ -92,6 +95,20 @@ final class Announcer {
         case .firstReport, .unchanged, .ownUnknown, .elsewhere:
             return nil
         }
+    }
+
+    /// From each profile report. A link that is already paused shows it at once, since the
+    /// keyboard looks connected but types nothing.
+    func keysPaused(_ isPaused: Bool) -> Announcement? {
+        let before = paused
+        paused = isPaused
+        if isPaused, before != true {
+            return Announcement(kind: .keysPaused, battery: memory.lastBattery)
+        }
+        if !isPaused, before == true {
+            return Announcement(kind: .keysResumed, battery: memory.lastBattery)
+        }
+        return nil
     }
 
     /// Returns the HUDs to show in order, each replacing the one before.
@@ -148,6 +165,7 @@ final class Announcer {
         activeProfile = nil
         ownProfile = nil
         lastMove = nil
+        paused = nil
     }
 }
 
@@ -159,6 +177,11 @@ struct ProfileState: Equatable {
     var own: Int?
 
     var typingHere: Bool? { own.map { $0 == active } }
+
+    /// Bit 0 of the report's fourth byte. Firmware without the low battery cutoff sends three.
+    static func keysPaused(_ report: [UInt8]) -> Bool {
+        report.count >= 4 && report[3] & 1 != 0
+    }
 
     #if os(Windows)
     static let thisComputer = "this PC"

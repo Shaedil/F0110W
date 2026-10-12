@@ -54,6 +54,8 @@ final class BluetoothMonitor: NSObject {
     var onBattery: ((String, Int) -> Void)?
     /// Active profile and this computer's (nil if not bonded), 0-based. May repeat unchanged.
     var onProfile: ((String, Int, Int?) -> Void)?
+    /// Sent after `onProfile` on every report. True while the keyboard has the M0110 turned off.
+    var onKeysPaused: ((String, Bool) -> Void)?
     /// One name per profile ("" if unset), plus which names the keyboard read from the device.
     var onNames: (([String], Set<Int>) -> Void)?
     /// The Bool is whether the keyboard accepted the write.
@@ -369,12 +371,15 @@ extension BluetoothMonitor: CBPeripheralDelegate {
             guard let data = characteristic.value, let report = Self.parseProfileState(data) else {
                 return log("profile report malformed")
             }
+            let paused = ProfileState.keysPaused([UInt8](data))
             // Logged 1-based to match Settings. The raw bytes are 0-based.
             log("profile report: Profile \(report.active + 1) active; this computer is "
                 + (report.own.map { "Profile \($0 + 1)" } ?? "not bonded to one")
-                + " (raw \(data.prefix(2).map { String(format: "%02x", $0) }.joined(separator: " ")))")
+                + (paused ? "; keys paused for low battery" : "")
+                + " (raw \(data.prefix(4).map { String(format: "%02x", $0) }.joined(separator: " ")))")
             reportedOwn = report.own
             onProfile?(displayName, report.active, report.own)
+            onKeysPaused?(displayName, paused)
             if let generation = Self.parseNamesGeneration(data), generation != namesGeneration {
                 // The first report only sets the counter, since discovery reads the names itself.
                 if namesGeneration != nil { readNames() }

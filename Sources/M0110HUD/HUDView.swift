@@ -26,6 +26,9 @@ struct HUDStyle: Equatable {
         // Still, since the keyboard is fine and the button is what matters.
         .movedAway: HUDStyle(entrance: .slide, motion: .still, treatment: .normal),
         .movedBack: HUDStyle(entrance: .slide, motion: .rock, treatment: .normal),
+        // Dim like died, since the M0110 really is unpowered.
+        .keysPaused: HUDStyle(entrance: .slide, motion: .still, treatment: .dim),
+        .keysResumed: HUDStyle(entrance: .slide, motion: .rock, treatment: .normal),
     ]
 }
 

@@ -192,6 +192,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AnnouncerMemory {
         m.onProfile = { [weak self] name, active, own in
             self?.handleProfileSwitch(name: name, active: active, own: own)
         }
+        m.onKeysPaused = { [weak self] name, paused in
+            self?.handleKeysPaused(name: name, paused: paused)
+        }
         m.onNames = { [weak self] names, fromDevice in
             self?.handleProfileNames(names, fromDevice: fromDevice)
         }
@@ -248,6 +251,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AnnouncerMemory {
         show(announcement, name: name)
         // The own profile may only be known now.
         syncProfileNames()
+    }
+
+    func handleKeysPaused(name: String, paused: Bool) {
+        show(announcer.keysPaused(paused), name: name)
     }
 
     func handleProfileNames(_ keyboard: [String], fromDevice: Set<Int> = []) {

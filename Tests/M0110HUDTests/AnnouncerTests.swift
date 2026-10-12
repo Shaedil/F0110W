@@ -76,6 +76,29 @@ final class AnnouncerTests: XCTestCase {
         XCTAssertEqual(announcer.battery(level: 69).map(\.battery), [69])
     }
 
+    func testKeysPausedShowsOnChangeOnly() {
+        memory.lastBattery = 4
+        XCTAssertNil(announcer.keysPaused(false), "the first report while typing shows nothing")
+        XCTAssertEqual(announcer.keysPaused(true), Announcement(kind: .keysPaused, battery: 4))
+        XCTAssertNil(announcer.keysPaused(true))
+        XCTAssertEqual(announcer.keysPaused(false)?.kind, .keysResumed)
+        XCTAssertNil(announcer.keysPaused(false))
+    }
+
+    func testAlreadyPausedLinkShowsAtOnce() {
+        XCTAssertEqual(announcer.keysPaused(true)?.kind, .keysPaused)
+        _ = announcer.disconnect(now: at(hours: 0))
+        XCTAssertEqual(announcer.keysPaused(true)?.kind, .keysPaused, "a new link shows it again")
+    }
+
+    func testPausedFlagIsBitZeroOfTheFourthByte() {
+        XCTAssertFalse(ProfileState.keysPaused([0, 0, 3]), "older firmware")
+        XCTAssertFalse(ProfileState.keysPaused([0, 0, 3, 0]))
+        XCTAssertTrue(ProfileState.keysPaused([0, 0, 3, 1]))
+        XCTAssertTrue(ProfileState.keysPaused([0, 0, 3, 0x81]))
+        XCTAssertFalse(ProfileState.keysPaused([0, 0, 3, 2]))
+    }
+
     func testAnEmptyReportIsDyingOnce() {
         XCTAssertEqual(announcer.battery(level: 0), [Announcement(kind: .died, battery: 0)])
         XCTAssertFalse(announcer.battery(level: 0).contains { $0.kind == .died })

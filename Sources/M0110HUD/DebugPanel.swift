@@ -522,6 +522,8 @@ struct DebugPanelView: View {
                 Button("Died") { model.show(.died, withBattery: true) }
                 Button("Moved to") { model.show(.movedAway, withBattery: true) }
                 Button("Moved back") { model.show(.movedBack, withBattery: true) }
+                Button("Keys paused") { model.show(.keysPaused, withBattery: true) }
+                Button("Keys back") { model.show(.keysResumed, withBattery: true) }
                 Spacer()
                 Button("Dismiss") { model.dismiss() }
             }
@@ -539,6 +541,8 @@ struct DebugPanelView: View {
                 Text("Died").tag(HUDKind.died)
                 Text("Moved to").tag(HUDKind.movedAway)
                 Text("Moved back").tag(HUDKind.movedBack)
+                Text("Keys paused").tag(HUDKind.keysPaused)
+                Text("Keys back on").tag(HUDKind.keysResumed)
             }
             Picker("Entrance", selection: model.style(\.entrance)) {
                 ForEach(HUDEntrance.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }

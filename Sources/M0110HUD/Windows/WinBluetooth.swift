@@ -112,6 +112,8 @@ final class WinBluetoothMonitor {
     var onDisconnect: ((String) -> Void)?
     var onBattery: ((String, Int) -> Void)?
     var onProfile: ((String, Int, Int?) -> Void)?
+    /// Sent after `onProfile` on every report. True while the keyboard has the M0110 turned off.
+    var onKeysPaused: ((String, Bool) -> Void)?
     /// One name per profile ("" if unset), and which ones came from the device.
     var onNames: (([String], Set<Int>) -> Void)?
     /// The Bool is whether the keyboard accepted the write.
@@ -355,10 +357,13 @@ final class WinBluetoothMonitor {
 
     private func received(profile value: [UInt8]) {
         guard presence.isPresent, let report = Self.parseProfileState(value) else { return }
+        let paused = ProfileState.keysPaused(value)
         log("profile \(report.active) active; this computer is "
-            + (report.own.map { "profile \($0)" } ?? "not bonded to one"))
+            + (report.own.map { "profile \($0)" } ?? "not bonded to one")
+            + (paused ? "; keys paused for low battery" : ""))
         reportedOwn = report.own
         onProfile?(displayName, report.active, report.own)
+        onKeysPaused?(displayName, paused)
         // The third byte goes up on every name change. The first report only stores it.
         if value.count >= 3, value[2] != namesGeneration {
             if namesGeneration != nil { worker.async { [self] in readNames() } }
@@ -421,7 +426,8 @@ enum BLEProbe {
             case .success(let value):
                 if let report = WinBluetoothMonitor.parseProfileState(value) {
                     print("  profile: \(report.active) active, this computer is "
-                          + (report.own.map { "profile \($0)" } ?? "not bonded to one"))
+                          + (report.own.map { "profile \($0)" } ?? "not bonded to one")
+                          + (ProfileState.keysPaused(value) ? "; keys paused for low battery" : ""))
                 } else {
                     print("  profile: malformed report \(value)")
                 }

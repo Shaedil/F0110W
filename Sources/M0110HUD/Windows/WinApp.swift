@@ -128,6 +128,10 @@ final class WinApp {
             // Now that this PC's profile may be known, fill in its name if needed.
             self.syncProfileNames()
         }
+        m.onKeysPaused = { [weak self] name, paused in
+            guard let self else { return }
+            self.show(self.announcer.keysPaused(paused), name: name)
+        }
         m.onNames = { [weak self] keyboard, fromDevice in
             self?.handleProfileNames(keyboard, fromDevice: fromDevice)
         }
