@@ -20,12 +20,15 @@ final class BluetoothMonitor: NSObject {
     private let reconnectDelay: TimeInterval = 3
     /// How long a connect waits for its battery reading. The read usually arrives within 200 ms.
     private let batteryWait: TimeInterval = 1.5
+    /// CoreBluetooth never gives up on a connect, so the app does. Connects usually take under 1 s.
+    private let connectTimeout: TimeInterval = 10
 
     private var central: CBCentralManager!
     private var timer: Timer?
     private var peripheral: CBPeripheral?
     private var presence: Presence
     private var linkPending = false
+    private var linkTimeout: DispatchWorkItem?
     /// True until the first poll, so a keyboard already connected at launch is reported as such.
     private var awaitingFirstPoll = true
     /// A connect waiting on its battery read. Holds the at-launch flag for `onConnect`.
@@ -84,6 +87,17 @@ final class BluetoothMonitor: NSObject {
         reportedOwn = nil
     }
 
+    /// Lets go of the peripheral so the next poll starts from a fresh one. Says nothing about
+    /// the keyboard leaving, since polling decides that.
+    private func dropLink() {
+        linkTimeout?.cancel()
+        linkTimeout = nil
+        peripheral = nil
+        linkPending = false
+        battery = nil
+        forgetLink()
+    }
+
     init(config: Config) {
         self.config = config
         self.displayName = config.deviceName
@@ -139,10 +153,7 @@ final class BluetoothMonitor: NSObject {
             if let p = peripheral, p.state == .connected || p.state == .connecting {
                 central.cancelPeripheralConnection(p)
             }
-            peripheral = nil
-            linkPending = false
-            battery = nil
-            forgetLink()
+            dropLink()
             if pendingConnect != nil {
                 // Left before the connect was announced, so say nothing.
                 cancelPendingConnect()
@@ -206,6 +217,14 @@ final class BluetoothMonitor: NSObject {
         linkPending = true
         log("opening GATT link for battery and profile")
         central.connect(p, options: nil)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.linkPending, self.peripheral === p else { return }
+            self.log("GATT link not up after \(Int(self.connectTimeout))s; retrying")
+            self.central.cancelPeripheralConnection(p)
+            self.dropLink()
+        }
+        linkTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + connectTimeout, execute: work)
     }
 
     private static let services = [batteryService, profileService]
@@ -248,6 +267,9 @@ final class BluetoothMonitor: NSObject {
 
 extension BluetoothMonitor: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        // Leaving poweredOn ends every link and makes the old peripheral unusable, and
+        // didDisconnect is not called. Connecting it again later never finishes.
+        if central.state != .poweredOn { dropLink() }
         switch central.state {
         case .poweredOn:
             log("bluetooth ready; watching for \"\(config.deviceName)\"")
@@ -264,7 +286,9 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard peripheral === self.peripheral else { return }
         linkPending = false
+        linkTimeout?.cancel()
         log("GATT link up")
         peripheral.discoverServices(Self.services)
     }
@@ -272,14 +296,19 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager,
                         didFailToConnect peripheral: CBPeripheral,
                         error: Error?) {
+        guard peripheral === self.peripheral else { return }
         linkPending = false
+        linkTimeout?.cancel()
         log("GATT link failed: \(error?.localizedDescription ?? "unknown")")
     }
 
     func centralManager(_ central: CBCentralManager,
                         didDisconnectPeripheral peripheral: CBPeripheral,
                         error: Error?) {
+        // A link dropped on purpose can report back after a fresh one has started.
+        guard peripheral === self.peripheral else { return }
         linkPending = false
+        linkTimeout?.cancel()
         forgetLink()
         log("GATT link down: \(error?.localizedDescription ?? "clean")")
         guard presence.isPresent else { return }
