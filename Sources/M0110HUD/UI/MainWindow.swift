@@ -67,18 +67,20 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     /// Moves the window controls in from AppKit's spot, which sits on the
     /// floating sidebar's rounded edge.
-    private static let controlOffset = CGVector(dx: 11, dy: 9)
-    /// Center of the window controls from the top edge, used by `RootView` to
-    /// line up the sidebar toggle. AppKit's 16 pt and 69 pt were measured on
-    /// the running window.
-    static var controlCentreY: CGFloat { 16 + controlOffset.dy }
-    static var controlsTrailingX: CGFloat { 69 + controlOffset.dx }
+    private static let controlOffset: CGFloat = 11
+    /// Center of the window controls from the top edge, also used by `RootView`
+    /// to line up the sidebar toggle. AppKit's own center moves between macOS
+    /// versions, so the controls are set to this rather than offset down.
+    static let controlCentreY: CGFloat = 25
+    /// AppKit's 69 pt was measured on the running window.
+    static var controlsTrailingX: CGFloat { 69 + controlOffset }
     private static let controlTypes: [NSWindow.ButtonType] =
         [.closeButton, .miniaturizeButton, .zoomButton]
 
-    /// AppKit's original button positions, so repeated nudges do not add up.
-    private var controlOrigins: [NSWindow.ButtonType: NSPoint] = [:]
-    private var resizeObserver: NSObjectProtocol?
+    /// Where each control was last moved to, so our own move can be told apart
+    /// from AppKit putting it back.
+    private var controlTargets: [NSWindow.ButtonType: NSPoint] = [:]
+    private var controlObservers: [NSObjectProtocol] = []
 
     private var window: NSWindow?
     private let controller: KeyboardController
@@ -136,12 +138,6 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         w.delegate = self
 
         placeWindowControls()
-        // AppKit moves the buttons back on every resize.
-        resizeObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didResizeNotification, object: w, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.placeWindowControls() }
-            }
-
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -185,16 +181,16 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Seat the window controls inside the floating sidebar.
+    /// Seat the window controls inside the floating sidebar. AppKit puts them
+    /// back whenever it lays out the title bar: on showing the window, on focus
+    /// changes, on every step of a resize, and when screen recording starts or
+    /// stops, often without posting a frame change. So they are checked again on
+    /// each of those and after every event, which costs three frame reads.
     private func placeWindowControls() {
         guard let window else { return }
         for type in Self.controlTypes {
             guard let button = window.standardWindowButton(type) else { continue }
-            let origin = controlOrigins[type] ?? button.frame.origin
-            controlOrigins[type] = origin
-            // The titlebar container is not flipped, so down is -y.
-            button.setFrameOrigin(NSPoint(x: origin.x + Self.controlOffset.dx,
-                                          y: origin.y - Self.controlOffset.dy))
+            nudge(button, type)
             // The nudge pushes the buttons past the titlebar view's bounds, so
             // turn off clipping on every view up the chain.
             var ancestor: NSView? = button.superview
@@ -202,10 +198,44 @@ final class MainWindowController: NSObject, NSWindowDelegate {
                 view.clipsToBounds = false
                 ancestor = view.superview
             }
+            button.postsFrameChangedNotifications = true
+            controlObservers.append(NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: button, queue: .main) { [weak self, weak button] _ in
+                    MainActor.assumeIsolated {
+                        if let button { self?.nudge(button, type) }
+                    }
+                })
+        }
+        let events: [Notification.Name] = [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification,
+                                           NSWindow.didResignKeyNotification, NSWindow.didExitFullScreenNotification,
+                                           NSWindow.didUpdateNotification]
+        for event in events {
+            controlObservers.append(NotificationCenter.default.addObserver(
+                forName: event, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.nudgeWindowControls() }
+                })
         }
     }
 
+    private func nudgeWindowControls() {
+        for type in Self.controlTypes {
+            if let button = window?.standardWindowButton(type) { nudge(button, type) }
+        }
+    }
+
+    /// Moves a control in by `controlOffset` from wherever AppKit last put it,
+    /// and down to `controlCentreY`.
+    private func nudge(_ button: NSButton, _ type: NSWindow.ButtonType) {
+        let origin = button.frame.origin
+        guard origin != controlTargets[type], let container = button.superview else { return }
+        // The titlebar container is not flipped, so y counts up from its bottom.
+        let target = NSPoint(x: origin.x + Self.controlOffset,
+                             y: container.bounds.height - Self.controlCentreY - button.frame.height / 2)
+        controlTargets[type] = target
+        button.setFrameOrigin(target)
+    }
+
     deinit {
-        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        for observer in controlObservers { NotificationCenter.default.removeObserver(observer) }
     }
 }
