@@ -63,36 +63,10 @@ export function batteryPane(host, app) {
   };
 }
 
-function bullets(title, items, colour) {
-  return panel(h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
-    h('div.section-title', { style: colour ? { color: colour } : undefined }, title),
-    h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } }, items.map((item) =>
-      h('div', { style: { display: 'flex', gap: '7px' } },
-        h('span', { style: { flex: 'none', width: '3px', height: '3px', marginTop: '6px', borderRadius: '50%',
-                             background: 'var(--text-dim)' } }),
-        h('span.body.dim', {}, item))))));
-}
-
 export function gesturesPane(host) {
   host.append(h('div.stack', { style: { maxWidth: '620px' } },
-    panel(h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
-      h('div', { style: { display: 'flex', alignItems: 'center', gap: '7px' } },
-        h('span', { style: { color: 'var(--warn)', fontSize: '11px' } }, '⚠'),
-        h('span.section-title', {}, 'No supporting hardware on this build')),
-      h('div.body.dim', {}, 'The M0110 is a 1984 matrix keyboard that talks to the converter over a two-wire '
-        + 'clock/data protocol. It reports key make and break codes and nothing else. There is no touch surface, '
-        + 'dial, or trackpad to read gestures from.'))),
-    bullets('Would require', [
-      'A capacitive touch surface, encoder, or dial wired to spare nice!nano GPIO',
-      'A ZMK input driver for that sensor (pointing or encoder subsystem)',
-    ]),
-    bullets('Firmware', [
-      'The kscan driver in config/drivers/kscan/kscan_m0110.c decodes the M0110 serial protocol only. Gesture '
-      + 'input would be a separate device, not an extension of it.',
-    ]),
-    bullets('Available today', [
-      'Per-key tap versus hold already works in firmware via ZMK hold-tap behaviours, with no new hardware. That '
-      + 'is a keymap feature rather than gesture sensing, and could be surfaced in the Keys pane.',
-    ], 'var(--good)')));
+    panel(h('div', { style: { display: 'flex', alignItems: 'center', gap: '7px' } },
+      h('span', { style: { color: 'var(--warn)', fontSize: '11px' } }, '⚠'),
+      h('span.section-title', {}, 'Not implemented yet')))));
   return { stageFocus: () => 'gestures' };
 }

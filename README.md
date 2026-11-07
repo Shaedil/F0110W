@@ -175,5 +175,9 @@ MIT
 
 The 3D case in `Resources/M0110.usdz` is
 [Apple M0110 Keyboard](https://www.thingiverse.com/thing:4061711) by
-StephenLulz, licensed CC BY. The keycaps, switches and converter boards were
-modelled for this app; the source is `assets/M0110.blend`.
+StephenLulz, licensed CC BY. The control board is Framework's
+[ControlBoard.stp](https://github.com/FrameworkComputer/Framework-Wireless-Touchpad-Keyboard)
+from the Framework Wireless Touchpad Keyboard, © 2026 Framework Computer Inc,
+licensed CC BY 4.0; `tools/make-control-board.py` meshes and simplifies it and
+adds the header pads. The keycaps, switches and other boards were modelled for
+this app; the source is `assets/M0110.blend`.

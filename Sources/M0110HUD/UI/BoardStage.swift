@@ -10,7 +10,7 @@ enum BoardFocus: Equatable {
     case gestures
     case popup
     case battery
-    /// The nice!nano, whose radio carries the clipboard and the profiles.
+    /// The Framework Control Board, whose radio carries the clipboard and the profiles.
     case radio
 
     init(pane: Pane, settingsTab: SettingsTab) {
@@ -40,7 +40,7 @@ enum BoardFocus: Equatable {
 
 /// The 3D M0110 the side panes zoom around. The case is StephenLulz's model
 /// (Thingiverse 4061711, CC BY), loaded from `Resources/M0110.usdz` with each key,
-/// switch and board as a named node. One instance lives as long as the window so
+/// switch and board as a named node. The control board is Framework's CAD (CC BY 4.0). One instance lives as long as the window so
 /// pane switches can animate the camera.
 final class BoardStage {
     let scene = SCNScene()
@@ -79,7 +79,9 @@ final class BoardStage {
     private var gaugeColour = NSColor(srgbRed: 0.35, green: 0.86, blue: 0.42, alpha: 1)
     /// At or below the low-battery alert, so the last segment blinks.
     private var gaugeLow = false
-    private var nano: SCNNode?
+    private var controlBoard: SCNNode?
+    /// The top of the control board's shield can, with the radio under it.
+    private var radio: SCNNode?
     /// The Soli radar board, built in code since it isn't in the model.
     private var soli: SCNNode?
     private var plateMaterial: SCNMaterial?
@@ -219,7 +221,8 @@ final class BoardStage {
             battery.simdScale *= Self.batteryScale
         }
         buildGauge()
-        nano = xform("NiceNano", in: root)
+        controlBoard = xform("ControlBoard", in: root)
+        radio = xform("ControlBoard_Shield", in: root)
         buildSoli(in: root)
         if let plate = xform("Plate", in: root),
            case let mesh = plate.childNodes.first(where: { $0.geometry != nil }) ?? plate,
@@ -453,7 +456,7 @@ final class BoardStage {
         case .battery:
             return Pose(target: target(battery), yaw: -22, pitch: 36, distance: 0.30)
         case .radio:
-            return Pose(target: target(nano), yaw: 26, pitch: 38, distance: 0.21)
+            return Pose(target: target(controlBoard), yaw: 26, pitch: 38, distance: 0.21)
         }
     }
 
@@ -682,8 +685,8 @@ final class BoardStage {
 
     /// Rings going out from the radio, flat to the desk.
     private func radiate() {
-        guard let nano else { return }
-        let origin = nano.worldPosition
+        guard let radio else { return }
+        let origin = radio.worldPosition
         for index in 0..<3 {
             let torus = SCNTorus(ringRadius: 0.012, pipeRadius: 0.0005)
             let material = SCNMaterial()
@@ -693,7 +696,7 @@ final class BoardStage {
             material.writesToDepthBuffer = false
             torus.firstMaterial = material
             let ring = SCNNode(geometry: torus)
-            ring.position = SCNVector3(origin.x, origin.y + 0.004, origin.z)
+            ring.position = SCNVector3(origin.x, origin.y + 0.0015, origin.z)
             ring.renderingOrder = 20
             ring.opacity = 0
             scene.rootNode.addChildNode(ring)
@@ -812,7 +815,7 @@ final class BoardStage {
         return material
     }
 
-    /// Radar waves rolling toward a hand rubbing thumb against finger, the gesture Soli reads.
+    /// Radar waves rolling toward a finger that strokes and taps the desk like a trackpad.
     private func scan() {
         guard let soli else { return }
         let stage = SCNNode()
@@ -845,14 +848,47 @@ final class BoardStage {
             roll(node, Double(elapsed) / period)
         }))
 
+        // The fingertip strokes the desk beside the case like a trackpad, and taps to
+        // click. It hangs off the board's parent so the strokes stay level, not tilted
+        // with the wall. z = 0 there is the bottom of the case.
         let hand = Self.hand()
-        // Just outside the wall, palm down, thumb toward the case. The model is
-        // upright, so tip it forward and then roll it a quarter turn.
-        hand.position = SCNVector3(0.08, -0.006, 0.016)
-        hand.simdOrientation = simd_quatf(angle: -.pi / 2, axis: [0, 1, 0])
-            * simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
         hand.scale = SCNVector3(0.62, 0.62, 0.62)
-        stage.addChildNode(hand)
+        let pad = SCNNode()
+        pad.position = SCNVector3(soli.position.x + 0.075, soli.position.y, 0)
+        pad.addChildNode(hand)
+        soli.parent?.addChildNode(pad)
+        effects.append(pad)
+        hand.position = Self.stroke(at: 0)
+        hand.runAction(.repeatForever(.customAction(duration: Self.strokeLoop) { node, elapsed in
+            node.position = Self.stroke(at: Double(elapsed))
+        }))
+    }
+
+    /// The finger's path on the desk: right, away, left and back, with a tap after the
+    /// first and third strokes. Meters, x away from the case and y away from the viewer.
+    private static let strokeCorners: [(Double, Double)] = [(-0.016, -0.012), (0.016, -0.012),
+                                                             (0.016, 0.012), (-0.016, 0.012)]
+    private static let strokeTime = 0.85, tapTime = 0.4, restTime = 0.25
+    private static let strokeLoop = 4 * strokeTime + 2 * tapTime + 2 * restTime
+
+    private static func stroke(at time: Double) -> SCNVector3 {
+        var t = time.truncatingRemainder(dividingBy: strokeLoop)
+        for i in 0..<4 {
+            let a = strokeCorners[i], b = strokeCorners[(i + 1) % 4]
+            if t < strokeTime {
+                let u = t / strokeTime, s = u * u * (3 - 2 * u)
+                return SCNVector3(a.0 + (b.0 - a.0) * s, a.1 + (b.1 - a.1) * s, 0)
+            }
+            t -= strokeTime
+            let tap = i % 2 == 0
+            if t < (tap ? tapTime : restTime) {
+                // A click is a quick lift and back down, then a moment still.
+                let lift = tap ? 0.009 * sin(.pi * min(1, t / 0.3)) : 0
+                return SCNVector3(b.0, b.1, lift)
+            }
+            t -= tap ? tapTime : restTime
+        }
+        return SCNVector3(strokeCorners[0].0, strokeCorners[0].1, 0)
     }
 
     /// A wave dome geometry per step of travel, prebuilt since rebuilding per frame is slow.
@@ -915,32 +951,23 @@ final class BoardStage {
         return (vertices, indices)
     }
 
-    /// The hand model from `tools/make-hand.py`: an upright fist, palm toward -x,
-    /// with the thumb rubbing along the index finger.
+    /// The hand model from `tools/make-hand.py`: the index finger pointing down with the
+    /// other fingers curled, palm toward -y, and the fingertip at the origin.
     private static func hand() -> SCNNode {
         let hand = SCNNode()
-        guard let url = resourceURL("Hand"), let scene = try? SCNScene(url: url) else { return hand }
+        guard let url = resourceURL("Hand"), let scene = try? SCNScene(url: url),
+              let mesh = scene.rootNode.childNode(withName: "Hand", recursively: true)
+        else { return hand }
         let skin = SCNMaterial()
         skin.lightingModel = .physicallyBased
         // Warmer and brighter than the glass case so it looks solid.
         skin.diffuse.contents = NSColor(srgbRed: 0.86, green: 0.78, blue: 0.72, alpha: 1)
         skin.roughness.contents = 0.55
-        for name in ["Hand", "Thumb"] {
-            guard let mesh = scene.rootNode.childNode(withName: name, recursively: true) else { continue }
-            mesh.removeFromParentNode()
-            mesh.geometry?.materials = [skin]
-            // Drawn after the waves (which write no depth) so the hand covers them.
-            mesh.renderingOrder = 50
-            hand.addChildNode(mesh)
-            guard name == "Thumb" else { continue }
-            // Pivot at the thumb's base so the tip slides along the index finger.
-            let base = SCNVector3(-0.017, -0.039, -0.012)
-            mesh.pivot = SCNMatrix4MakeTranslation(base.x, base.y, base.z)
-            mesh.position = base
-            let out = SCNAction.rotateBy(x: 0, y: 0.16, z: 0, duration: 0.3)
-            out.timingMode = .easeInEaseOut
-            mesh.runAction(.repeatForever(.sequence([out, out.reversed(), .wait(duration: 0.12)])))
-        }
+        mesh.removeFromParentNode()
+        mesh.geometry?.materials = [skin]
+        // Drawn after the waves (which write no depth) so the hand covers them.
+        mesh.renderingOrder = 50
+        hand.addChildNode(mesh)
         return hand
     }
 }

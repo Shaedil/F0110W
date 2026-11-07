@@ -23,6 +23,32 @@ function bezier(x1, y1, x2, y2) {
 }
 const FLIGHT = bezier(0.45, 0, 0.15, 1);
 const smooth = (t) => t * t * (3 - 2 * t);
+
+/** The finger's path on the desk: right, away, left and back, with a tap after the first
+ *  and third strokes. Meters, x away from the case and y away from the viewer. */
+const STROKE_CORNERS = [[-0.016, -0.012], [0.016, -0.012], [0.016, 0.012], [-0.016, 0.012]];
+const STROKE_TIME = 0.85, TAP_TIME = 0.4, REST_TIME = 0.25;
+const STROKE_LOOP = 4 * STROKE_TIME + 2 * TAP_TIME + 2 * REST_TIME;
+
+function stroke(time) {
+  let t = ((time % STROKE_LOOP) + STROKE_LOOP) % STROKE_LOOP;
+  for (let i = 0; i < 4; i++) {
+    const a = STROKE_CORNERS[i], b = STROKE_CORNERS[(i + 1) % 4];
+    if (t < STROKE_TIME) {
+      const s = smooth(t / STROKE_TIME);
+      return new THREE.Vector3(a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, 0);
+    }
+    t -= STROKE_TIME;
+    const tap = i % 2 === 0;
+    if (t < (tap ? TAP_TIME : REST_TIME)) {
+      // A click is a quick lift and back down, then a moment still.
+      const lift = tap ? 0.009 * Math.sin(Math.PI * Math.min(1, t / 0.3)) : 0;
+      return new THREE.Vector3(b[0], b[1], lift);
+    }
+    t -= tap ? TAP_TIME : REST_TIME;
+  }
+  return new THREE.Vector3(STROKE_CORNERS[0][0], STROKE_CORNERS[0][1], 0);
+}
 const easeIn = (t) => t * t;
 const easeOut = (t) => 1 - (1 - t) * (1 - t);
 
@@ -317,14 +343,17 @@ export class Board3D {
       const skin = new THREE.MeshStandardMaterial({
         color: new THREE.Color().setRGB(0.86, 0.78, 0.72, THREE.SRGBColorSpace), roughness: 0.55,
       });
-      this.handParts = {};
-      for (const name of ['Hand', 'Thumb']) {
-        const mesh = gltf.scene.getObjectByName(name);
-        if (!mesh) continue;
-        mesh.traverse((o) => { if (o.isMesh) { o.material = skin; o.renderOrder = 50; } });
-        this.handParts[name] = mesh;
-      }
-      this.handScene = gltf.scene;
+      const mesh = gltf.scene.getObjectByName('Hand');
+      // The export turns the axes on the mesh or its parent, depending on the file. Bake
+      // them in, which leaves the Mac's Z-up numbers.
+      gltf.scene.updateMatrixWorld(true);
+      mesh.geometry.applyMatrix4(mesh.matrixWorld);
+      mesh.position.set(0, 0, 0);
+      mesh.quaternion.identity();
+      mesh.scale.set(1, 1, 1);
+      mesh.material = skin;
+      mesh.renderOrder = 50;
+      this.handScene = mesh;
     } catch {
       this.handScene = null;
     }
@@ -408,7 +437,9 @@ export class Board3D {
       this.battery.scale.multiplyScalar(BATTERY_SCALE);
       this.buildGauge();
     }
-    this.nano = this.byName('NiceNano');
+    this.controlBoard = this.byName('ControlBoard');
+    // The top of the shield can, with the radio under it.
+    this.radio = this.byName('ControlBoard_Shield');
     this.buildSoli(root);
     const plate = this.byName('Plate');
     const plateMesh = plate?.isMesh ? plate : plate?.children.find((c) => c.isMesh);
@@ -557,44 +588,31 @@ export class Board3D {
       });
     };
     if (this.handScene) {
-      const hand = new THREE.Group();
-      // Same rotation as the HandModel node in the Mac's USDZ.
-      const model = new THREE.Group();
-      model.rotation.x = Math.PI / 2;
-      hand.add(model);
-      for (const part of Object.values(this.handParts)) model.add(part.clone());
-      hand.position.set(0.08, -0.006, 0.016);
-      hand.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2)
-        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2));
+      // The fingertip strokes the desk beside the case like a trackpad, and taps to
+      // click. It hangs off the board's parent so the strokes stay level, not tilted
+      // with the wall. z = 0 there is the bottom of the case.
+      const pad = new THREE.Group();
+      pad.position.set(this.soli.position.x + 0.075, this.soli.position.y, 0);
+      this.soli.parent.add(pad);
+      this.effects.push(pad);
+      const hand = this.handScene.clone();
       hand.scale.setScalar(0.62);
-      stage.add(hand);
-      const thumb = model.getObjectByName('Thumb');
-      if (thumb) {
-        // Pivot at the first knuckle so the thumb tip slides along the index finger.
-        const pivot = new THREE.Group();
-        pivot.position.set(-0.017, -0.039, -0.012);
-        thumb.position.set(0.017, 0.039, 0.012);
-        model.add(pivot);
-        pivot.add(thumb);
-        this.thumb = (now) => {
-          const t = phase((now - start) / 1000 / 0.72) * 0.72;
-          const swing = t < 0.3 ? smooth(t / 0.3) : t < 0.6 ? 1 - smooth((t - 0.3) / 0.3) : 0;
-          pivot.rotation.y = 0.16 * swing;
-        };
-      }
+      pad.add(hand);
+      this.stroke = (now) => hand.position.copy(stroke((now - start) / 1000));
+      this.stroke(start);
     }
   }
 
   radiate() {
-    if (!this.nano) return;
-    const origin = this.nano.getWorldPosition(new THREE.Vector3());
+    if (!this.radio) return;
+    const origin = this.radio.getWorldPosition(new THREE.Vector3());
     const rings = [];
     for (let i = 0; i < 3; i++) {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0005, 8, 64), new THREE.MeshBasicMaterial({
         color: new THREE.Color().setRGB(0.45, 0.75, 1, THREE.SRGBColorSpace), transparent: true, depthWrite: false,
       }));
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(origin.x, origin.y + 0.004, origin.z);
+      ring.position.set(origin.x, origin.y + 0.0015, origin.z);
       ring.renderOrder = 20;
       ring.material.opacity = 0;
       this.scene.add(ring);
@@ -629,7 +647,7 @@ export class Board3D {
         return { target: centre, yaw: -38.7, pitch: 25.3, distance: 0.27 };
       }
       case 'battery': return { target: world(this.battery), yaw: -22, pitch: 36, distance: 0.30 };
-      case 'radio': return { target: world(this.nano), yaw: 26, pitch: 38, distance: 0.21 };
+      case 'radio': return { target: world(this.controlBoard), yaw: 26, pitch: 38, distance: 0.21 };
       default: {
         const p = POSES[focus] ?? POSES.editor;
         return { ...p, target: new THREE.Vector3(...p.target) };
@@ -707,7 +725,7 @@ export class Board3D {
     for (const t of this.tweens) if (t.tag === 'key') this.tweens.delete(t);
     for (const node of this.effects) node.removeFromParent();
     this.effects = [];
-    this.waves = this.rings = this.thumb = null;
+    this.waves = this.rings = this.stroke = null;
     if (this.gauge) this.showGauge(false);
   }
 
@@ -802,7 +820,7 @@ export class Board3D {
   /** True while something animates. When false, the loop draws once and stops until wake(). */
   get busy() {
     const gauge = this.gaugeAnimation && performance.now() - this.gaugeAnimation.start < 2000;
-    return this.tweens.size > 0 || !!this.waves || !!this.rings || !!this.thumb || !!gauge
+    return this.tweens.size > 0 || !!this.waves || !!this.rings || !!this.stroke || !!gauge
       || (this.gaugeAnimation && this.gaugeLow);
   }
 
@@ -817,7 +835,7 @@ export class Board3D {
     this.tickGauge(now);
     this.waves?.(now);
     this.rings?.(now);
-    this.thumb?.(now);
+    this.stroke?.(now);
     this.renderer.render(this.scene, this.camera);
     if (this.busy) requestAnimationFrame(this.loop);
     else this.running = false;
