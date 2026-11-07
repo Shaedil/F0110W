@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// What the menu header shows. Updated by the app delegate on the main thread.
@@ -9,6 +10,8 @@ final class StatusModel: ObservableObject {
     /// The Bluetooth link the HUD watches.
     @Published var linked = false
     @Published var battery: Int?
+    /// A guess from the readings; see `ChargeTrend`.
+    @Published var charging = false
     /// Nil until the first profile report, after a disconnect, and on older firmware.
     @Published var profile: ProfileState?
     /// The Studio link the window uses to edit the keymap.
@@ -24,18 +27,19 @@ final class StatusItemController {
     private let item: NSStatusItem
     private let onOpenWindow: () -> Void
     private let onShowHUD: () -> Void
+    private var chargingWatch: AnyCancellable?
 
     init(onOpenWindow: @escaping () -> Void, onShowHUD: @escaping () -> Void) {
         self.onOpenWindow = onOpenWindow
         self.onShowHUD = onShowHUD
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
-        if let button = item.button {
-            button.image = NSImage(systemSymbolName: "keyboard",
-                                   accessibilityDescription: "M0110")
-            // A template image follows the menu bar's light/dark styling.
-            button.image?.isTemplate = true
-        }
+        item.button?.image = Self.plainIcon
+        chargingWatch = model.$charging.combineLatest(model.$linked)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] charging, linked in
+                self?.item.button?.image = charging && linked ? Self.chargingIcon : Self.plainIcon
+            }
 
         let menu = NSMenu()
         let header = NSMenuItem()
@@ -55,6 +59,33 @@ final class StatusItemController {
             .target = self
         item.menu = menu
     }
+
+    // Template images follow the menu bar's light/dark styling.
+    private static let plainIcon: NSImage? = {
+        let image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "M0110")
+        image?.isTemplate = true
+        return image
+    }()
+
+    /// The keyboard with a small bolt after it.
+    private static let chargingIcon: NSImage? = {
+        guard let keyboard = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil),
+              let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 9, weight: .bold)) else { return plainIcon }
+        let gap: CGFloat = 1
+        let size = NSSize(width: keyboard.size.width + gap + bolt.size.width,
+                          height: max(keyboard.size.height, bolt.size.height))
+        let image = NSImage(size: size, flipped: false) { _ in
+            keyboard.draw(in: NSRect(x: 0, y: (size.height - keyboard.size.height) / 2,
+                                     width: keyboard.size.width, height: keyboard.size.height))
+            bolt.draw(in: NSRect(x: keyboard.size.width + gap, y: (size.height - bolt.size.height) / 2,
+                                 width: bolt.size.width, height: bolt.size.height))
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "M0110, charging"
+        return image
+    }()
 
     @objc private func openWindow() { onOpenWindow() }
     @objc private func showHUD() { onShowHUD() }
@@ -95,10 +126,13 @@ private struct StatusHeader: View {
                     Text("\(battery)%")
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Image(systemName: Self.batterySymbol(battery))
+                    Image(systemName: model.charging ? "battery.100percent.bolt"
+                                                     : Self.batterySymbol(battery))
                         .font(.system(size: 14))
                         .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(battery <= 20 ? Color.red : Color.primary)
+                        .foregroundStyle(model.charging ? Color.green
+                                         : battery <= 20 ? Color.red : Color.primary)
+                        .accessibilityLabel(model.charging ? "Charging" : "Battery")
                 }
             }
         }

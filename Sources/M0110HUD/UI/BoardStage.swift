@@ -953,6 +953,7 @@ struct BoardStageView: View {
     var active = true
     /// The keyboard's last battery reading, nil when it is not connected.
     var battery: Int?
+    var charging = false
     @AppStorage("lowThreshold") private var lowThreshold: Int = 20
     @AppStorage("rearmThreshold") private var rearmThreshold: Int = 30
     @Environment(\.classicSnapshot) private var snapshot
@@ -960,7 +961,8 @@ struct BoardStageView: View {
     private var detail: String? {
         guard focus == .battery else { return nil }
         guard let battery else { return "Not connected" }
-        let state = battery <= lowThreshold ? "Low"
+        let state = charging ? "Charging"
+            : battery <= lowThreshold ? "Low"
             : battery <= rearmThreshold ? "Getting low" : "Charged"
         return "\(battery)% · \(state)"
     }

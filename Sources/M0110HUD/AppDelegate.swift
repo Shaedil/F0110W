@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AnnouncerMemory {
     private lazy var deviceName = DeviceName.current()
     private var nameEditWatch: NSObjectProtocol?
     private var nameEditSync: DispatchWorkItem?
+    private var chargeTrend = ChargeTrend()
+    private var chargeExpiry: DispatchWorkItem?
 
     init(config: Config) {
         self.config = config
@@ -232,6 +234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AnnouncerMemory {
     func handleConnect(name: String, battery: Int?, isInitial: Bool, now: Date = Date()) {
         statusItem?.model.linked = true
         statusItem?.model.battery = battery
+        if let battery { chargeTrend.battery(battery, at: now) }
+        updateCharging(now: now)
         show(announcer.connect(battery: battery, isInitial: isInitial, now: now), name: name)
     }
 
@@ -239,6 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AnnouncerMemory {
 
     func handleDisconnect(name: String, now: Date = Date()) {
         keyboardNames = nil
+        chargeTrend.disconnected()
         statusItem?.model.linked = false
         statusItem?.model.profile = nil
         show(announcer.disconnect(now: now), name: name)
@@ -254,7 +259,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AnnouncerMemory {
     }
 
     func handleKeysPaused(name: String, paused: Bool) {
-        show(announcer.keysPaused(paused), name: name)
+        let announcement = announcer.keysPaused(paused)
+        // The firmware only lets keys through again once USB power is back.
+        if announcement?.kind == .keysResumed {
+            chargeTrend.keysResumed(at: Date())
+            updateCharging()
+        }
+        show(announcement, name: name)
     }
 
     func handleProfileNames(_ keyboard: [String], fromDevice: Set<Int> = []) {
@@ -277,13 +288,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AnnouncerMemory {
         }
     }
 
-    func handleBattery(name: String, level: Int) {
+    func handleBattery(name: String, level: Int, now: Date = Date()) {
         statusItem?.model.battery = level
+        chargeTrend.battery(level, at: now)
+        updateCharging(now: now)
         // The BAS read arrives shortly after connect, so update a HUD that is already showing.
         hud.updateBatteryIfVisible(name: name, battery: level)
         for announcement in announcer.battery(level: level) {
             show(announcement, name: name)
         }
+    }
+
+    /// Also runs when the last sign of charging gets old, so the bolt goes away on its own.
+    private func updateCharging(now: Date = Date()) {
+        let charging = chargeTrend.isCharging(at: now)
+        if statusItem?.model.charging != charging {
+            DebugLog.shared.add(.app, charging ? "battery rising, showing charging"
+                                               : "battery not rising, charging hidden")
+            statusItem?.model.charging = charging
+        }
+        chargeExpiry?.cancel()
+        guard charging, let expiresAt = chargeTrend.expiresAt else { return }
+        let work = DispatchWorkItem { [weak self] in self?.updateCharging() }
+        chargeExpiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(1, expiresAt.timeIntervalSince(now)),
+                                      execute: work)
     }
 
     private func show(_ announcement: Announcement?, name: String) {

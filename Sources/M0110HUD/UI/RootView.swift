@@ -244,7 +244,8 @@ struct RootView: View {
             ZStack {
                 BoardStageView(focus: BoardFocus(pane: pane, settingsTab: settingsTab),
                                active: showStage && !popupDemo,
-                               battery: status.linked ? status.battery : nil)
+                               battery: status.linked ? status.battery : nil,
+                               charging: status.linked && status.charging)
                     .opacity(popupDemo ? 0 : 1)
                 if popupDemo {
                     PopupDemoView(active: showStage)
