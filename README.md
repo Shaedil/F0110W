@@ -11,36 +11,58 @@ Bluetooth and running from the battery alone have not been tested yet.
 
 ## Hardware
 
-- Framework wireless keyboard Control Board
-- BSS138 bidirectional level shifter, 3.3 V to 5 V
-- TPS61023 boost, such as Adafruit's 4-pin MiniBoost
-- LiPo cell with a protection circuit, about 1000 mAh or more
-- Any small switch, used as the power switch
-- Apple M0110 or M0110A
-
-| Control Board | Goes to |
+| Part | What it does |
 | --- | --- |
-| KI_1 P0.01 | shifter LV1, HV1 to M0110 DATA |
-| KI_2 P0.02 | shifter LV2, HV2 to M0110 CLOCK |
-| KO_0 P1.00 | boost EN |
-| VBAT | cell + and boost VIN |
-| 3.3V | shifter LV |
-| Mode P3.05 | power switch, middle terminal |
-| out2_3.3V | power switch, outer terminal |
+| Framework wireless keyboard Control Board | Runs the firmware, handles USB and Bluetooth, and charges the cell |
+| Apple M0110 or M0110A | The keyboard, which needs 5 V |
+| TPS61023 boost module, Adafruit's 4-pin MiniBoost | Makes 5 V for the M0110 from the cell |
+| BSS138 level shifter, 4-channel | Sits between the M0110's 5 V signals and the Control Board's 3.3 V pins. Two channels are used |
+| LiPo cell with a protection circuit, about 1000 mAh or more | Powers everything, and must always be connected |
+| 2-pin JST-PH connector | Lets the cell unplug |
+| Toggle switch | Added as the power switch, since the case covers the Control Board's own slide switch |
 
-Boost 5V goes to shifter HV and M0110 +5V, and all grounds connect. Open
-`docs/wiring-cb.html` in a browser for the full drawing, with the checks to
-make before powering it up.
+## Wiring
+
+| From | To |
+| --- | --- |
+| Control Board VBAT hole | cell +, through the JST-PH connector |
+| Control Board GND hole | cell -, through the JST-PH connector |
+| Control Board VBAT test pad | boost VIN |
+| Control Board G2 test pad (ground) | boost GND |
+| Control Board KO_0 P1.00 | boost EN |
+| Boost 5V | shifter HV |
+| Control Board 3.3V | shifter LV |
+| Control Board GND hole | shifter GND, LV side |
+| Control Board KI_1 P0.01 | shifter LV1 |
+| Control Board KI_2 P0.02 | shifter LV2 |
+| Shifter HV1 | M0110 pin 3, DATA |
+| Shifter HV2 | M0110 pin 2, CLOCK |
+| Shifter HV | M0110 pin 4, +5V |
+| Shifter GND, HV side | M0110 pin 1, GND |
+| Control Board Mode P3.05 | toggle switch, middle terminal |
+| Control Board out2_3.3V | toggle switch, either outer terminal |
+
+Open `docs/wiring-cb.html` in a browser for the full drawing, with the checks to
+make before powering it up. JST-PH plugs have no standard polarity, so check
+the cell's + with a meter first. Reversed, it can destroy the board.
 
 The boost always runs from the cell, so the M0110 keeps its power when USB is
-plugged in or unplugged. A cell is always needed. The firmware charges it
-without a thermistor, so nothing checks its temperature.
+plugged in or unplugged. The firmware charges the cell without a thermistor, so
+nothing checks its temperature.
 
 ## Power switch
 
-Off turns off the M0110 and Bluetooth. The Control Board stays on at idle and
-still charges the cell. Leave the board's own slide switch at OFF, or the power
-switch has no effect. `CONFIG_M0110_POWER_SWITCH=n` leaves it out.
+**Set the Control Board's own slide switch (S1) to OFF and leave it there.** At
+ON it holds the Mode pin high, and the toggle switch does nothing.
+
+The toggle switch uses the same Mode pin and only carries a signal, so any small
+switch will do. The firmware reads it:
+
+- **On:** the M0110 gets 5 V, and Bluetooth is on.
+- **Off:** the boost and Bluetooth turn off. The Control Board stays on at idle
+  and still charges the cell.
+
+`CONFIG_M0110_POWER_SWITCH=n` leaves this out.
 
 ## Building
 
