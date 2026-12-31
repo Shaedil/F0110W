@@ -1,16 +1,17 @@
 /*
- * M0110 keyboard converter shield.
+ * M0110 keyboard on Framework's Control Board.
  *
- * The keyboard speaks a two-wire synchronous serial protocol, so the shield
- * needs three signals and no matrix at all:
+ *   KI_1 P0.01 -> BSS138 LV -> HV -> M0110 DATA
+ *   KI_2 P0.02 -> BSS138 LV -> HV -> M0110 CLOCK
+ *   KO_0 P1.00 -> TPS61023 boost EN, wired straight, not through the BSS138.
+ *                 Only while the boost runs from a cell: the boost pulls EN up
+ *                 to its input, and USB's 5 V is too much for the pin.
  *
- *   data   -> M0110 DATA   (open collector, pulled up on this side)
- *   clock  -> M0110 CLOCK  (likewise; the keyboard always drives it)
- *   en     -> bq25185 boost EN, which powers the M0110's +5 V rail
+ *   VBAT       -> cell + and boost VIN together, so the boost never switches
+ *                 source: USB adds charge to a node the cell is always on
  *
- * Ground is shared.  The pins themselves are per-board and live in
- * `boards/<board>.overlay` next to this file; the defaults below are the
- * nice!nano v2 wiring.
+ * The Control Board's pins are 3.3 V only and the M0110 pulls its lines up to
+ * 5 V, so the level shifter is required.
  */
 
 #include "m0110-layouts.dtsi"
@@ -18,44 +19,47 @@
 / {
     chosen {
         zmk,matrix-input = &m0110;
-        zmk,physical-layout = &m0110_layout;
+        zmk,physical-layout = &m0110a_layout;
+        zmk,battery = &m0110_battery;
     };
 
     m0110: m0110 {
         compatible = "zmk,input-m0110";
         status = "okay";
 
-        // nice!nano v2, Pro Micro pinout: D2 = P0.17, D3 = P0.20, D1 = P0.06
-        data-gpios = <&gpio0 17 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
-        clock-gpios = <&gpio0 20 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+        data-gpios = <&gpio0 1 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+        clock-gpios = <&gpio0 2 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
 
-        /* bq25185 boost EN, held high to power the M0110's +5 V rail on
-         * battery. Without it the matrix is unpowered off USB, so BLE
-         * connects but no keys register. The driver only power-saves after
-         * idle-timeout-ms (default 5 minutes). */
-        en-gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
+        /* The boost board pulls EN up, so the M0110 is powered unless this
+         * pin drives it low to restart a keyboard that stopped answering. */
+        en-gpios = <&gpio1 0 GPIO_ACTIVE_HIGH>;
 
-        /* Virtual matrix the driver spreads scancodes over: 14 rows x 8 columns.
-         * A plain M0110 only ever uses the first eight rows; the keypad and
-         * arrow blocks above them belong to the M0110A and M0120. */
+        /* Power-save off: a key pressed while the M0110 is unpowered is lost. */
+        idle-timeout-ms = <0>;
+
         rows = <14>;
         columns = <8>;
     };
+
+    m0110_battery: m0110_battery {
+        compatible = "zmk,battery-npm1300-ocv";
+        charger = <&npm1300_charger>;
+
+        /* Same LiPo curve as the nice!nano build. The capacity is a guess
+         * until a cell is chosen; it only limits how fast the level rises. */
+        ocv-capacity-table-0 = <3270000 3690000 3730000 3770000 3800000 3840000
+                                3870000 3950000 4020000 4110000 4200000>;
+        charge-full-design-microamp-hours = <2000000>;
+        constant-charge-current-max-microamp = <450000>;
+        charge-offset-microvolt = <65000>;
+    };
 };
 
-// USB CDC ACM for logging and Studio RPC
-&zephyr_udc0 {
-    cdc_acm_uart0: cdc_acm_uart0 {
-        compatible = "zephyr,cdc-acm-uart";
-    };
-    studio_uart: studio_uart {
-        compatible = "zephyr,cdc-acm-uart";
-    };
+/* The cell has no thermistor, so charge without checking its temperature. */
+&npm1300_charger {
+    thermistor-ohms = <0>;
 };
 
-/ {
-    chosen {
-        zephyr,console = &cdc_acm_uart0;
-        zmk,studio-rpc-uart = &studio_uart;
-    };
+&fuel_gauge {
+    status = "disabled";
 };

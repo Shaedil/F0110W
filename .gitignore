@@ -1,8 +1,5 @@
 # Build artifacts
 build/
-build-debug/
-.cache/
-*.uf2
 *.o
 *.eep
 *.elf
@@ -14,8 +11,8 @@ build-debug/
 .dep
 
 # West/Zephyr dependencies (fetched via west update)
-zephyr/
-zmk/
+/zephyr/
+/zmk/
 modules/
 optional/
 .west/
@@ -23,12 +20,10 @@ optional/
 # HtDP working state
 .htdp/
 
-# Autocode per-worktree construction state
-.ac/
-docs/
-
 # Editor/OS
 tags
 *~
 *.bak
 .DS_Store
+
+build-cb/

@@ -4,10 +4,6 @@
 description: |
   Apple M0110/M0110A/M0120 keyboard scanner driver.
 
-  Reports through Zephyr's input subsystem, in the convention ZMK's own
-  matrix drivers use: INPUT_ABS_X carries the column, INPUT_ABS_Y the row,
-  and INPUT_BTN_TOUCH the pressed state, which is the synchronising event.
-
   These vintage Apple Macintosh keyboards use a 2-wire synchronous serial
   protocol with clock and data lines. The keyboard drives the clock, and
   data is bidirectional.
@@ -41,14 +37,6 @@ properties:
     required: true
     description: GPIO connected to the M0110 clock line (directly to keyboard)
 
-  poll-period-ms:
-    type: int
-    default: 5
-    description: |
-      Deprecated; ignored by the interrupt-driven driver.
-      The driver now uses INQUIRY with a clock-line interrupt instead of
-      polling, so the CPU sleeps between key events.
-
   en-gpios:
     type: phandle-array
     description: |
@@ -62,7 +50,8 @@ properties:
     default: 300000
     description: |
       Milliseconds of inactivity before the driver disables the 5V boost
-      converter (requires en-gpios).  Default is 5 minutes.
+      converter (requires en-gpios).  Default is 5 minutes.  Set to 0 to
+      disable power-save: the boost stays on and the driver keeps polling.
 
   peek-interval-ms:
     type: int
@@ -73,6 +62,16 @@ properties:
       needs ~1 s to boot each time, so very short intervals reduce savings.
       Default is 5 seconds.
 
+  recover-timeout-ms:
+    type: int
+    default: 5000
+    description: |
+      Power-cycle the keyboard (requires en-gpios) after it has given no valid
+      reply for this many milliseconds.  A browned-out or wedged M0110 stops
+      answering altogether and only a fresh power-on brings it back, which
+      otherwise means unplugging the battery.  A healthy keyboard answers every
+      INQUIRY within 250 ms, even when idle.  Set to 0 to disable.
+
   stuck-key-timeout-ms:
     type: int
     default: 10000
@@ -80,7 +79,7 @@ properties:
       Safety net for a lost M0110 "break" (key-release) byte.  If the release
       byte for a key is corrupted on the wire, the driver keeps reporting the
       key as held and the host auto-repeats its character indefinitely, so the
-      keyboard suddenly spams one letter.  Any key still held after this many
+      keyboard spams one letter.  Any key still held after this many
       milliseconds is force-released.
 
       Host auto-repeat is the only repeat this keyboard has, so the timeout must
