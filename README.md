@@ -4,6 +4,8 @@ ZMK firmware that converts an Apple M0110/M0110A to USB and Bluetooth, running
 on the Control Board from Framework's wireless keyboard (nRF54LM20A). For the
 nice!nano v2 build, see the `nice-nano` branch.
 
+![The bottom half of an M0110 case with the Control Board, boost, level shifter and LiPo cell wired up inside](docs/control-board-build.jpg)
+
 Typing over USB, charging and the power switch have been tested on the board.
 Bluetooth and running from the battery alone have not been tested yet.
 
