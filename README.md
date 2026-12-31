@@ -1,44 +1,66 @@
-# M0110 ZMK converter
+# M0110 ZMK converter, Framework Control Board
 
-ZMK firmware that converts an Apple M0110/M0110A to USB and Bluetooth on a
-nice!nano v2. For the Framework control board build, see the `framework-cb`
-branch.
+ZMK firmware that converts an Apple M0110/M0110A to USB and Bluetooth, running
+on the Control Board from Framework's wireless keyboard (nRF54LM20A). For the
+nice!nano v2 build, see the `nice-nano` branch.
+
+Typing over USB, charging and the power switch have been tested on the board.
+Bluetooth and running from the battery alone have not been tested yet.
 
 ## Hardware
 
-- nice!nano v2, or another nRF52840 board
-- BSS138 bidirectional level shifter, 3.3V to 5V
-- LiPo charger with a 5 V boost
+- Framework wireless keyboard Control Board
+- BSS138 bidirectional level shifter, 3.3 V to 5 V
+- TPS61023 boost, such as Adafruit's 4-pin MiniBoost
+- LiPo cell with a protection circuit, about 1000 mAh or more
+- Any small switch, used as the power switch
 - Apple M0110 or M0110A
 
-```
-M0110 Keyboard          Level Shifter           nice!nano v2
-Clock -------------------- HV1 --- LV1 ------------ D3 (P0.20)
-Data  -------------------- HV2 --- LV2 ------------ D2 (P0.17)
-+5V   -------------------- HV  -------------------- (5V supply)
-GND   -------------------- GND --- GND ------------ GND
-                           LV  -------------------- 3.3V (VCC)
-```
+| Control Board | Goes to |
+| --- | --- |
+| KI_1 P0.01 | shifter LV1, HV1 to M0110 DATA |
+| KI_2 P0.02 | shifter LV2, HV2 to M0110 CLOCK |
+| KO_0 P1.00 | boost EN |
+| VBAT | cell + and boost VIN |
+| 3.3V | shifter LV |
+| Mode P3.05 | power switch, middle terminal |
+| out2_3.3V | power switch, outer terminal |
+
+Boost 5V goes to shifter HV and M0110 +5V, and all grounds connect. Open
+`docs/wiring-cb.html` in a browser for the full drawing, with the checks to
+make before powering it up.
+
+The boost always runs from the cell, so the M0110 keeps its power when USB is
+plugged in or unplugged. A cell is always needed. The firmware charges it
+without a thermistor, so nothing checks its temperature.
+
+## Power switch
+
+Off turns off the M0110 and Bluetooth. The Control Board stays on at idle and
+still charges the cell. Leave the board's own slide switch at OFF, or the power
+switch has no effect. `CONFIG_M0110_POWER_SWITCH=n` leaves it out.
 
 ## Building
 
-With a ZMK/Zephyr environment (<https://zmk.dev/docs/development/setup>):
+The board files and the Zephyr 4.5 workspace come from
+[zmk-config-fw-cb](https://github.com/Shaedil/zmk-config-fw-cb). Clone it next
+to this repository, or point `FW_CB` at it:
 
 ```bash
-./scripts/build.sh          # west init, update, build
-./scripts/build.sh --quick  # skip west init/update
-```
-
-With only Docker, in ZMK's build container:
-
-```bash
-./scripts/build-docker.sh   # fetches the workspace on first run, about 3 GB
+../zmk-config-fw-cb/scripts/build.sh --setup   # once, about 4 GB
+./scripts/build-framework.sh                   # builds and signs
 ```
 
 ## Flashing
 
-Double-tap reset on the nice!nano and copy `build/zephyr/zmk.uf2` to the
-mounted `NICENANO` drive.
+Unplug the cell and USB, then run:
+
+```bash
+./scripts/flash-framework.sh
+```
+
+Hold the pairing button while plugging USB in, and let go when the LED turns
+green. The upload takes several minutes. It needs `mcumgr`.
 
 ## Clipboard
 

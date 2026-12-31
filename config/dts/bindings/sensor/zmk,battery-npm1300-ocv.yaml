@@ -1,0 +1,39 @@
+# Copyright (c) 2026 M0110 ZMK Driver
+# SPDX-License-Identifier: MIT
+
+description: |
+  Battery level for a cell on an nPM1300's VBAT that also feeds a boost. The
+  boost's current never passes through the nPM1300, so counting charge there
+  would be wrong. This maps the cell voltage to a level instead, and restarts
+  the charger if it stops early.
+
+compatible: "zmk,battery-npm1300-ocv"
+
+include:
+  - name: battery.yaml
+    property-allowlist:
+      - ocv-capacity-table-0
+      - charge-full-design-microamp-hours
+      - constant-charge-current-max-microamp
+
+properties:
+  charger:
+    type: phandle
+    required: true
+    description: The nPM1300's charger node.
+
+  ocv-capacity-table-0:
+    required: true
+
+  charge-full-design-microamp-hours:
+    required: true
+
+  constant-charge-current-max-microamp:
+    required: true
+
+  charge-offset-microvolt:
+    type: int
+    default: 145000
+    description: |
+      How far charging lifts the cell voltage above its resting value, used
+      until a plug or unplug measures it.

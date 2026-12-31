@@ -19,7 +19,7 @@
 #include <zmk/usb.h>
 #include <zmk/workqueue.h>
 
-#include "kscan_m0110.h"
+#include "input_m0110.h"
 #include "low_battery.h"
 #if IS_ENABLED(CONFIG_ZMK_PROFILE_REPORT)
 #include "profile_report.h"
@@ -30,7 +30,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 BUILD_ASSERT(DT_HAS_CHOSEN(zmk_battery), "No zmk,battery chosen node");
 
 static const struct device *const battery = DEVICE_DT_GET(DT_CHOSEN(zmk_battery));
-static const struct device *const kscan = DEVICE_DT_GET_ONE(zmk_kscan_m0110);
+static const struct device *const m0110 = DEVICE_DT_GET_ONE(zmk_input_m0110);
 
 static struct low_battery state;
 
@@ -59,7 +59,7 @@ static void check(struct k_work *work) {
     } else {
         LOG_INF("USB power: resuming keys");
     }
-    kscan_m0110_set_paused(kscan, state.paused);
+    input_m0110_set_paused(m0110, INPUT_M0110_PAUSE_LOW_BATTERY, state.paused);
 #if IS_ENABLED(CONFIG_ZMK_PROFILE_REPORT)
     profile_report_refresh();
 #endif

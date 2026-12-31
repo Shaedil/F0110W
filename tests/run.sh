@@ -15,7 +15,7 @@ trap 'rm -rf "$out"' EXIT
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \
     -o "$out/m0110_decode_test" \
     "$here/m0110_decode_test.c" \
-    "$root/config/drivers/kscan/m0110_decode.c"
+    "$root/config/drivers/input/m0110_decode.c"
 "$out/m0110_decode_test"
 
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 \

@@ -1,108 +1,65 @@
 /*
- * M0110/M0110A keyboard converter shield for nice!nano v2
+ * M0110 keyboard on Framework's Control Board.
  *
- * Pin connections:
- *   nice!nano D2 (P0.17) -> M0110 Data (directly to keyboard)
- *   nice!nano D3 (P0.20) -> M0110 Clock (directly to keyboard)
- *   nice!nano P0.31 ("031") -> bq25185 board boost EN pad
- *   bq25185 5V out        -> M0110 +5V
- *   nice!nano GND          -> M0110 GND
+ *   KI_1 P0.01 -> BSS138 LV -> HV -> M0110 DATA
+ *   KI_2 P0.02 -> BSS138 LV -> HV -> M0110 CLOCK
+ *   KO_0 P1.00 -> TPS61023 boost EN, wired straight, not through the BSS138.
+ *                 Only while the boost runs from a cell: the boost pulls EN up
+ *                 to its input, and USB's 5 V is too much for the pin.
  *
- * The nice!nano communicates directly with the M0110 keyboard via
- * its SDA (D2) and SCL (D3) lines using the M0110 protocol.
+ *   VBAT       -> cell + and boost VIN together, so the boost never switches
+ *                 source: USB adds charge to a node the cell is always on
+ *
+ * The Control Board's pins are 3.3 V only and the M0110 pulls its lines up to
+ * 5 V, so the level shifter is required.
  */
 
 #include "m0110-layouts.dtsi"
 
 / {
     chosen {
-        zmk,kscan = &kscan0;
+        zmk,matrix-input = &m0110;
         zmk,physical-layout = &m0110a_layout;
-    };
-
-    kscan0: kscan_m0110 {
-        compatible = "zmk,kscan-m0110";
-        status = "okay";
-
-        /* nice!nano v2 Pro Micro compatible pinout
-         * D2 (P0.17) = Data line (directly to keyboard)
-         * D3 (P0.20) = Clock line (directly to keyboard)
-         */
-        data-gpios = <&gpio0 17 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
-        clock-gpios = <&gpio0 20 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
-
-        /* bq25185 board boost EN on P0.31.  The board pulls EN up (100k to
-         * its VSYS), so the M0110 is powered unless this pin drives it low.
-         * The driver holds it high and only drops it to power-cycle an
-         * M0110 that has stopped answering (recover-timeout-ms). */
-        en-gpios = <&gpio0 31 GPIO_ACTIVE_HIGH>;
-
-        /* Power-save off.  Its only way back out is a key caught by one
-         * INSTANT every few seconds, and with the M0110 unpowered a key
-         * pressed in between is never seen at all.  After two idle days on
-         * battery, BLE stayed connected but none of the typing reached ZMK. */
-        idle-timeout-ms = <0>;
-
-        /* Matrix dimensions for M0110A (14 rows x 8 cols = 112 positions) */
-        rows = <14>;
-        columns = <8>;
-    };
-};
-
-/*
- * Battery gauge.  The board's stock &vbatt maps VDDH to percent with a straight
- * line and reads the charger's output, not the cell, while USB is plugged in.
- * See config/drivers/sensor/battery_estimator.c.  Both drivers use SAADC
- * channel 0, so the stock one must be disabled.
- */
-&vbatt {
-    status = "disabled";
-};
-
-/ {
-    chosen {
         zmk,battery = &m0110_battery;
     };
 
-    m0110_battery: m0110_battery {
-        compatible = "zmk,battery-vddh-ocv";
+    m0110: m0110 {
+        compatible = "zmk,input-m0110";
+        status = "okay";
 
-        /* Typical LiPo resting voltage at 0%, 10%, ... 100% (Adafruit and
-         * Ampow LiPo voltage charts).  Recalibrate from a logged discharge
-         * if the readings drift from what the 10 Ah cell really does. */
+        data-gpios = <&gpio0 1 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+        clock-gpios = <&gpio0 2 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+
+        /* The boost board pulls EN up, so the M0110 is powered unless this
+         * pin drives it low to restart a keyboard that stopped answering. */
+        en-gpios = <&gpio1 0 GPIO_ACTIVE_HIGH>;
+
+        /* Power-save off: a key pressed while the M0110 is unpowered is lost. */
+        idle-timeout-ms = <0>;
+
+        rows = <14>;
+        columns = <8>;
+    };
+
+    m0110_battery: m0110_battery {
+        compatible = "zmk,battery-npm1300-ocv";
+        charger = <&npm1300_charger>;
+
+        /* Same LiPo curve as the nice!nano build. The capacity is a guess
+         * until a cell is chosen; it only limits how fast the level rises. */
         ocv-capacity-table-0 = <3270000 3690000 3730000 3770000 3800000 3840000
                                 3870000 3950000 4020000 4110000 4200000>;
-
-        /* 10 Ah cell.  One USB cable feeds both chargers: the bq25185 board
-         * at its default 1 A and the nice!nano's own at about 100 mA. */
-        charge-full-design-microamp-hours = <10000000>;
-        constant-charge-current-max-microamp = <1100000>;
-
-        /* VDDH above the resting cell on USB, used from boot until a plug or
-         * unplug measures it.  The binding's 225 mV is the bq24072 alone; here
-         * the bq25185's ~1 A of charge adds I*R on top.  Boots on USB on
-         * 2026-10-07 at 14:09 and 17:09 read 83-84% against 65% once
-         * unplugged, about 370 mV.  Boots at 22:01 and 22:33, on firmware with
-         * boost EN control, read 96-97% against about 68%, nearer 470 mV, even
-         * when the cable had only been in for minutes.  The cause of the
-         * difference is not known; this value still reads high in that case. */
-        charger-out-offset-microvolt = <370000>;
+        charge-full-design-microamp-hours = <2000000>;
+        constant-charge-current-max-microamp = <450000>;
+        charge-offset-microvolt = <65000>;
     };
 };
 
-/* USB CDC ACM for logging and Studio RPC */
-&zephyr_udc0 {
-    cdc_acm_uart0: cdc_acm_uart0 {
-        compatible = "zephyr,cdc-acm-uart";
-    };
-    studio_uart: studio_uart {
-        compatible = "zephyr,cdc-acm-uart";
-    };
+/* The cell has no thermistor, so charge without checking its temperature. */
+&npm1300_charger {
+    thermistor-ohms = <0>;
 };
 
-/ {
-    chosen {
-        zephyr,console = &cdc_acm_uart0;
-        zmk,studio-rpc-uart = &studio_uart;
-    };
+&fuel_gauge {
+    status = "disabled";
 };

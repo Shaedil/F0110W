@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../config/drivers/kscan/m0110_decode.h"
+#include "../config/drivers/input/m0110_decode.h"
 #include "m0110_decode_vectors.h"
 
 static int failures;

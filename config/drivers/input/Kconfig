@@ -1,10 +1,10 @@
 # Copyright (c) 2024 M0110 ZMK Driver
 # SPDX-License-Identifier: MIT
 
-config KSCAN_M0110
+config INPUT_M0110
 	bool "Apple M0110/M0110A keyboard scanner driver"
 	default n
-	depends on GPIO
+	depends on GPIO && INPUT
 	help
 	  Enable driver for Apple M0110, M0110A, and M0120 keyboards.
 	  These vintage Apple keyboards use a synchronous serial protocol

@@ -10,8 +10,8 @@ description: |
 
   Example configuration:
 
-    kscan0: kscan_m0110 {
-        compatible = "zmk,kscan-m0110";
+    m0110: m0110 {
+        compatible = "zmk,input-m0110";
         data-gpios = <&gpio0 17 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
         clock-gpios = <&gpio0 20 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
         en-gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
@@ -22,9 +22,9 @@ description: |
         columns = <8>;
     };
 
-compatible: "zmk,kscan-m0110"
+compatible: "zmk,input-m0110"
 
-include: kscan.yaml
+include: base.yaml
 
 properties:
   data-gpios:

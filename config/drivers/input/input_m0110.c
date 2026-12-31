@@ -6,7 +6,7 @@
  * Apple M0110/M0110A keyboard converter for ZMK (Zephyr RTOS).
  *
  * This file is the transport half of the driver: it works the two-wire bus,
- * turns key events into ZMK kscan positions, and owns the power and error
+ * turns key events into ZMK key positions, and owns the power and error
  * handling around both.  Understanding a stream of bytes as key events belongs
  * to m0110_decode.c, which has no I/O in it and is tested on the host by
  * tests/m0110_decode_test.c.  docs/m0110-protocol.md is the specification
@@ -19,17 +19,19 @@
  * m0110_decode.h.
  */
 
-#define DT_DRV_COMPAT zmk_kscan_m0110
+#define DT_DRV_COMPAT zmk_input_m0110
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
-#include <zephyr/drivers/kscan.h>
+#include <zephyr/input/input.h>
+#include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/irq.h>
 
-#include "kscan_m0110.h"
+#include "input_m0110.h"
 #include "m0110_decode.h"
 
 #if IS_ENABLED(CONFIG_ZMK_USB)
@@ -152,9 +154,9 @@ static inline bool frame_ok(uint8_t wire)
 
 /*
  * Immutable device configuration, populated from devicetree at compile time.
- * One instance per kscan_m0110 node in the devicetree.
+ * One instance per input_m0110 node in the devicetree.
  */
-struct kscan_m0110_config {
+struct input_m0110_config {
     struct gpio_dt_spec data_gpio;   /* Bidirectional data line to keyboard */
     struct gpio_dt_spec clock_gpio;  /* Clock line (keyboard-driven, we interrupt on it) */
     struct gpio_dt_spec en_gpio;     /* Optional: 5V boost converter enable pin */
@@ -169,9 +171,8 @@ struct kscan_m0110_config {
 };
 
 /* Mutable runtime state, one instance per device. */
-struct kscan_m0110_data {
+struct input_m0110_data {
     const struct device *dev;        /* Back-pointer for ISR -> device lookup */
-    kscan_callback_t callback;       /* ZMK kscan callback (row, col, pressed) */
     struct k_thread thread;          /* Dedicated keyboard communication thread */
     struct k_sem data_ready;         /* Signaled by clock ISR when keyboard responds */
     struct gpio_callback clock_cb;   /* GPIO interrupt callback for clock line */
@@ -184,8 +185,8 @@ struct kscan_m0110_data {
     bool enabled;                    /* Scanning active (set by enable/disable API) */
     bool caps_lock_down;             /* Physical locking switch state for dedup */
     bool power_save;                 /* True when 5V boost is off, keyboard unpowered */
-    atomic_t pause_request;          /* Set by kscan_m0110_set_paused() */
-    bool paused;                     /* Rail held off for a low battery */
+    atomic_t pause_request;          /* Reasons set by input_m0110_set_paused() */
+    bool paused;                     /* Rail held off for any of those reasons */
     int64_t last_key_time;           /* Uptime (ms) of last key event, for idle timeout */
     int64_t last_reply_time;         /* Uptime (ms) of last valid reply, for recovery */
     int64_t caps_last_ms;            /* Uptime (ms) of last accepted caps toggle (debounce) */
@@ -214,7 +215,7 @@ enum m0110_line {
 
 static const struct gpio_dt_spec *line_spec(const struct device *dev, enum m0110_line line)
 {
-    const struct kscan_m0110_config *config = dev->config;
+    const struct input_m0110_config *config = dev->config;
 
     return (line == M0110_LINE_CLOCK) ? &config->clock_gpio : &config->data_gpio;
 }
@@ -257,7 +258,7 @@ static inline void bus_request_to_send(const struct device *dev)
 /* Enable or disable the 5V boost converter via the EN pin (if wired) */
 static inline void boost_set(const struct device *dev, bool enable)
 {
-    const struct kscan_m0110_config *config = dev->config;
+    const struct input_m0110_config *config = dev->config;
     if (config->en_gpio.port != NULL) {
         gpio_pin_set_dt(&config->en_gpio, enable ? 1 : 0);
     }
@@ -297,7 +298,7 @@ static int await_clock_low_ms(const struct device *dev, uint32_t timeout_ms)
  */
 static int m0110_write_byte(const struct device *dev, uint8_t byte)
 {
-    struct kscan_m0110_data *drv_data = dev->data;
+    struct input_m0110_data *drv_data = dev->data;
 
     drv_data->error = 0;
 
@@ -349,7 +350,7 @@ static int m0110_write_byte(const struct device *dev, uint8_t byte)
  */
 static int m0110_read_byte(const struct device *dev)
 {
-    struct kscan_m0110_data *drv_data = dev->data;
+    struct input_m0110_data *drv_data = dev->data;
     uint8_t byte = 0;
 
     drv_data->error = 0;
@@ -503,8 +504,8 @@ static int m0110_read_pending(const struct device *dev)
  */
 static int m0110_await_transition(const struct device *dev)
 {
-    struct kscan_m0110_data *data = dev->data;
-    const struct kscan_m0110_config *config = dev->config;
+    struct input_m0110_data *data = dev->data;
+    const struct input_m0110_config *config = dev->config;
 
     if (m0110_write_byte(dev, M0110_CMD_INQUIRY) < 0) {
         return -EIO;
@@ -532,7 +533,7 @@ static int m0110_await_transition(const struct device *dev)
         return -ETIMEDOUT;
     }
 
-    /* Woken by disable_callback, not by keyboard */
+    /* Woken by input_m0110_stop, not by keyboard */
     if (!data->enabled) {
         return M0110_REPLY_NO_EVENT;
     }
@@ -552,7 +553,7 @@ static int m0110_await_transition(const struct device *dev)
  * after every byte: a run of shift bytes keeps a sequence open, and the
  * decoder's own queue is only deep enough for one byte's worth of events.
  */
-static void take_decoded_events(struct kscan_m0110_data *drv_data)
+static void take_decoded_events(struct input_m0110_data *drv_data)
 {
     struct m0110_key_event event;
 
@@ -582,7 +583,7 @@ enum m0110_exchange {
  */
 static enum m0110_exchange m0110_collect_sequence(const struct device *dev)
 {
-    struct kscan_m0110_data *drv_data = dev->data;
+    struct input_m0110_data *drv_data = dev->data;
     int reply;
 
     drv_data->error = 0;
@@ -631,6 +632,17 @@ static enum m0110_exchange m0110_collect_sequence(const struct device *dev)
 }
 
 /*
+ * Report one position the way ZMK's zmk,matrix-input chosen expects: column on
+ * ABS_X, row on ABS_Y, then the pressed state as the synchronising event.
+ */
+static void report_position(const struct device *dev, uint8_t row, uint8_t col, bool pressed)
+{
+    input_report_abs(dev, INPUT_ABS_X, col, false, K_FOREVER);
+    input_report_abs(dev, INPUT_ABS_Y, row, false, K_FOREVER);
+    input_report_key(dev, INPUT_BTN_TOUCH, pressed, true, K_FOREVER);
+}
+
+/*
  * Force-release every key the driver currently believes is held.
  *
  * The M0110 sends a distinct "make" byte on press and "break" byte on
@@ -642,12 +654,9 @@ static enum m0110_exchange m0110_collect_sequence(const struct device *dev)
  */
 static void release_all_keys(const struct device *dev)
 {
-    struct kscan_m0110_data *data = dev->data;
-    const struct kscan_m0110_config *config = dev->config;
+    struct input_m0110_data *data = dev->data;
+    const struct input_m0110_config *config = dev->config;
 
-    if (!data->callback) {
-        return;
-    }
 
     for (uint8_t row = 0; row < config->rows && row < M0110_MAX_ROWS; row++) {
         uint8_t held = data->pressed[row];
@@ -660,7 +669,7 @@ static void release_all_keys(const struct device *dev)
             if (held & BIT(col)) {
                 LOG_WRN("Protocol error: force-releasing stuck key row=%d col=%d",
                         row, col);
-                data->callback(dev, row, col, false);
+                report_position(dev, row, col, false);
             }
         }
         data->pressed[row] = 0;
@@ -687,10 +696,10 @@ static void release_all_keys(const struct device *dev)
  */
 static void release_stuck_keys(const struct device *dev)
 {
-    struct kscan_m0110_data *data = dev->data;
-    const struct kscan_m0110_config *config = dev->config;
+    struct input_m0110_data *data = dev->data;
+    const struct input_m0110_config *config = dev->config;
 
-    if (config->stuck_key_timeout_ms == 0 || !data->callback) {
+    if (config->stuck_key_timeout_ms == 0) {
         return;
     }
 
@@ -713,18 +722,18 @@ static void release_stuck_keys(const struct device *dev)
                 LOG_WRN("Stuck key: releasing row=%d col=%d held for %u ms",
                         row, col, now - data->pressed_at_ms[row][col]);
                 data->pressed[row] &= ~BIT(col);
-                data->callback(dev, row, col, false);
+                report_position(dev, row, col, false);
             }
         }
     }
 }
 
-/* Report one decoded key event through the kscan callback */
+/* Report one decoded key event through the input subsystem */
 static void report_key_event(const struct device *dev,
                              const struct m0110_key_event *event)
 {
-    struct kscan_m0110_data *data = dev->data;
-    const struct kscan_m0110_config *config = dev->config;
+    struct input_m0110_data *data = dev->data;
+    const struct input_m0110_config *config = dev->config;
 
     bool pressed = !event->released;
     uint8_t code = event->code;
@@ -773,9 +782,9 @@ static void report_key_event(const struct device *dev,
              * INQUIRY, so the only cost is a brief latency on the key pressed
              * immediately after caps, with no lost input.
              */
-            data->callback(dev, row, col, true);   /* press */
+            report_position(dev, row, col, true);   /* press */
             k_msleep(CAPS_TAP_DWELL_MS);
-            data->callback(dev, row, col, false);  /* release */
+            report_position(dev, row, col, false);  /* release */
         } else {
             /* Same switch state as last time (a reconnect echo, or a resync
              * after a dropped make/break byte), so no toggle. */
@@ -801,7 +810,7 @@ static void report_key_event(const struct device *dev,
             if (pressed && (data->pressed[row] & BIT(col))) {
                 LOG_WRN("Lost break for row=%d col=%d; synthesising release",
                         row, col);
-                data->callback(dev, row, col, false);
+                report_position(dev, row, col, false);
             }
 
             if (pressed) {
@@ -811,7 +820,7 @@ static void report_key_event(const struct device *dev,
                 data->pressed[row] &= ~BIT(col);
             }
         }
-        data->callback(dev, row, col, pressed);
+        report_position(dev, row, col, pressed);
     }
 }
 
@@ -821,7 +830,7 @@ static void report_key_event(const struct device *dev,
  */
 static void rail_off(const struct device *dev)
 {
-    struct kscan_m0110_data *data = dev->data;
+    struct input_m0110_data *data = dev->data;
 
     release_all_keys(dev);
     m0110_decoder_reset(&data->decoder);
@@ -836,7 +845,7 @@ static void rail_off(const struct device *dev)
 /* The bus is released first so the keyboard boots with it idle. */
 static void rail_on(const struct device *dev)
 {
-    struct kscan_m0110_data *data = dev->data;
+    struct input_m0110_data *data = dev->data;
 
     bus_idle(dev);
     boost_set(dev, true);
@@ -854,7 +863,7 @@ static void rail_on(const struct device *dev)
  */
 static void m0110_power_cycle(const struct device *dev)
 {
-    const struct kscan_m0110_config *config = dev->config;
+    const struct input_m0110_config *config = dev->config;
 
     LOG_WRN("M0110 gave no reply for %u ms: power-cycling it",
             config->recover_timeout_ms);
@@ -864,22 +873,26 @@ static void m0110_power_cycle(const struct device *dev)
     rail_on(dev);
 }
 
-void kscan_m0110_set_paused(const struct device *dev, bool paused)
+void input_m0110_set_paused(const struct device *dev, enum input_m0110_pause reason, bool paused)
 {
-    struct kscan_m0110_data *data = dev->data;
+    struct input_m0110_data *data = dev->data;
 
-    atomic_set(&data->pause_request, paused ? 1 : 0);
+    if (paused) {
+        atomic_or(&data->pause_request, reason);
+    } else {
+        atomic_and(&data->pause_request, ~reason);
+    }
 }
 
 /* Returns true while the rail is held off and the thread should do nothing. */
 static bool m0110_check_pause(const struct device *dev)
 {
-    struct kscan_m0110_data *data = dev->data;
-    const struct kscan_m0110_config *config = dev->config;
+    struct input_m0110_data *data = dev->data;
+    const struct input_m0110_config *config = dev->config;
     bool want = atomic_get(&data->pause_request) != 0 && config->en_gpio.port != NULL;
 
     if (want && !data->paused) {
-        LOG_WRN("Battery low: M0110 off until USB power returns");
+        LOG_INF("Turning the M0110 off");
         rail_off(dev);
         data->power_save = false;
         data->paused = true;
@@ -897,9 +910,9 @@ static void m0110_clock_isr(const struct device *port,
                             struct gpio_callback *cb,
                             uint32_t pins)
 {
-    struct kscan_m0110_data *data = CONTAINER_OF(cb, struct kscan_m0110_data,
+    struct input_m0110_data *data = CONTAINER_OF(cb, struct input_m0110_data,
                                                  clock_cb);
-    const struct kscan_m0110_config *config = data->dev->config;
+    const struct input_m0110_config *config = data->dev->config;
 
     /* Disable interrupt during data reception */
     gpio_pin_interrupt_configure_dt(&config->clock_gpio, GPIO_INT_DISABLE);
@@ -923,14 +936,14 @@ static void m0110_clock_isr(const struct device *port,
 static void m0110_thread_fn(void *p1, void *p2, void *p3)
 {
     const struct device *dev = p1;
-    struct kscan_m0110_data *data = dev->data;
-    const struct kscan_m0110_config *config = dev->config;
+    struct input_m0110_data *data = dev->data;
+    const struct input_m0110_config *config = dev->config;
 
     ARG_UNUSED(p2);
     ARG_UNUSED(p3);
 
     while (1) {
-        if (!data->enabled || !data->callback) {
+        if (!data->enabled) {
             k_msleep(100);
             continue;
         }
@@ -1032,19 +1045,10 @@ static void m0110_thread_fn(void *p1, void *p2, void *p3)
     }
 }
 
-/* KSCAN API: configure callback */
-static int kscan_m0110_configure(const struct device *dev,
-                                 kscan_callback_t callback)
+/* Start scanning */
+static int input_m0110_start(const struct device *dev)
 {
-    struct kscan_m0110_data *data = dev->data;
-    data->callback = callback;
-    return 0;
-}
-
-/* KSCAN API: enable scanning */
-static int kscan_m0110_enable_callback(const struct device *dev)
-{
-    struct kscan_m0110_data *data = dev->data;
+    struct input_m0110_data *data = dev->data;
 
     k_sem_reset(&data->data_ready);
     data->enabled = true;
@@ -1056,11 +1060,11 @@ static int kscan_m0110_enable_callback(const struct device *dev)
     return 0;
 }
 
-/* KSCAN API: disable scanning */
-static int kscan_m0110_disable_callback(const struct device *dev)
+/* Stop scanning */
+static int input_m0110_stop(const struct device *dev)
 {
-    struct kscan_m0110_data *data = dev->data;
-    const struct kscan_m0110_config *config = dev->config;
+    struct input_m0110_data *data = dev->data;
+    const struct input_m0110_config *config = dev->config;
 
     data->enabled = false;
     gpio_pin_interrupt_configure_dt(&config->clock_gpio, GPIO_INT_DISABLE);
@@ -1071,11 +1075,26 @@ static int kscan_m0110_disable_callback(const struct device *dev)
     return 0;
 }
 
-/* Device initialization */
-static int kscan_m0110_init(const struct device *dev)
+#if IS_ENABLED(CONFIG_PM_DEVICE)
+/* ZMK resumes the matrix device once the physical layout is selected. */
+static int input_m0110_pm_action(const struct device *dev, enum pm_device_action action)
 {
-    struct kscan_m0110_data *data = dev->data;
-    const struct kscan_m0110_config *config = dev->config;
+    switch (action) {
+    case PM_DEVICE_ACTION_RESUME:
+        return input_m0110_start(dev);
+    case PM_DEVICE_ACTION_SUSPEND:
+        return input_m0110_stop(dev);
+    default:
+        return -ENOTSUP;
+    }
+}
+#endif
+
+/* Device initialization */
+static int input_m0110_init(const struct device *dev)
+{
+    struct input_m0110_data *data = dev->data;
+    const struct input_m0110_config *config = dev->config;
     int ret;
 
     data->dev = dev;
@@ -1163,22 +1182,24 @@ static int kscan_m0110_init(const struct device *dev)
 
     LOG_INF("M0110 keyboard driver initialized (interrupt-driven)");
 
+#if IS_ENABLED(CONFIG_PM_DEVICE)
+    pm_device_init_suspended(dev);
+#if IS_ENABLED(CONFIG_PM_DEVICE_RUNTIME)
+    pm_device_runtime_enable(dev);
+#endif
+#else
+    input_m0110_start(dev);
+#endif
+
     return 0;
 }
 
-/* KSCAN driver API */
-static const struct kscan_driver_api kscan_m0110_api = {
-    .config = kscan_m0110_configure,
-    .enable_callback = kscan_m0110_enable_callback,
-    .disable_callback = kscan_m0110_disable_callback,
-};
-
 /* Device instantiation macro */
-#define KSCAN_M0110_INIT(n)                                                    \
+#define INPUT_M0110_INIT(n)                                                    \
     K_THREAD_STACK_DEFINE(m0110_stack_##n, M0110_THREAD_STACK_SIZE);            \
-    static struct kscan_m0110_data kscan_m0110_data_##n;                        \
+    static struct input_m0110_data input_m0110_data_##n;                        \
                                                                                \
-    static const struct kscan_m0110_config kscan_m0110_config_##n = {          \
+    static const struct input_m0110_config input_m0110_config_##n = {          \
         .data_gpio = GPIO_DT_SPEC_INST_GET(n, data_gpios),                     \
         .clock_gpio = GPIO_DT_SPEC_INST_GET(n, clock_gpios),                   \
         .en_gpio = COND_CODE_1(DT_INST_NODE_HAS_PROP(n, en_gpios),            \
@@ -1195,11 +1216,13 @@ static const struct kscan_driver_api kscan_m0110_api = {
         .columns = DT_INST_PROP(n, columns),                                   \
     };                                                                         \
                                                                                \
-    DEVICE_DT_INST_DEFINE(n, kscan_m0110_init, NULL,                           \
-                          &kscan_m0110_data_##n,                               \
-                          &kscan_m0110_config_##n,                             \
+    PM_DEVICE_DT_INST_DEFINE(n, input_m0110_pm_action);                        \
+                                                                               \
+    DEVICE_DT_INST_DEFINE(n, input_m0110_init, PM_DEVICE_DT_INST_GET(n),       \
+                          &input_m0110_data_##n,                               \
+                          &input_m0110_config_##n,                             \
                           POST_KERNEL,                                         \
-                          CONFIG_KSCAN_INIT_PRIORITY,                          \
-                          &kscan_m0110_api);
+                          CONFIG_INPUT_INIT_PRIORITY,                          \
+                          NULL);
 
-DT_INST_FOREACH_STATUS_OKAY(KSCAN_M0110_INIT)
+DT_INST_FOREACH_STATUS_OKAY(INPUT_M0110_INIT)

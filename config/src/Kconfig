@@ -43,7 +43,7 @@ config ZMK_PROFILE_REPORT
 config M0110_LOW_BATTERY_CUTOFF
 	bool "Turn the M0110 off when the battery is nearly empty"
 	default y
-	depends on KSCAN_M0110 && ZMK_USB && ZMK_BATTERY_REPORTING
+	depends on INPUT_M0110 && ZMK_USB && ZMK_BATTERY_REPORTING
 	help
 	  Turns off the keyboard's 5V boost once the battery reads at or below
 	  M0110_LOW_BATTERY_CUTOFF_PERCENT on M0110_LOW_BATTERY_CUTOFF_SAMPLES
@@ -62,3 +62,14 @@ config M0110_LOW_BATTERY_CUTOFF_SAMPLES
 	default 3
 	range 1 30
 	depends on M0110_LOW_BATTERY_CUTOFF
+
+config M0110_POWER_SWITCH
+	bool "Use the Control Board's mode switch as a power switch"
+	default y
+	depends on INPUT_M0110 && INPUT_GPIO_KEYS && ZMK_BLE && !FRAMEWORK_CB_MODE_SWITCH
+	depends on $(dt_nodelabel_enabled,protocol_switch)
+	help
+	  Off turns off the keyboard's 5V boost and Bluetooth.  The Control
+	  Board stays on at idle, so it still charges the battery and wakes
+	  as soon as the switch moves.  Needs zmk_ble_set_enabled() from
+	  zmk-config-fw-cb's patches/zmk/.

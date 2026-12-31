@@ -2,4 +2,4 @@
 # SPDX-License-Identifier: MIT
 
 zephyr_library()
-zephyr_library_sources_ifdef(CONFIG_ZMK_BATTERY_VDDH_OCV battery_vddh_ocv.c battery_estimator.c)
+zephyr_library_sources(battery_npm1300_ocv.c battery_estimator.c)
